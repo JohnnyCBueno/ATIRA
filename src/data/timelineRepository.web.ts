@@ -1,4 +1,7 @@
 import { DayRecord, DigitalActivityRule, TimelineEvent } from '../domain/types';
+import { PatternRecord, reconcileBehaviorPatterns, withPatternFeedback, withExplanationFeedback } from '../analytics/behaviorPatterns';
+import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
+import { DeviceSyncCursor, mergePairedDeviceSnapshot, PairedDeviceImport } from './deviceSync';
 import {
   CollectorRecord,
   CollectorStatus,
@@ -25,22 +28,55 @@ interface WebState {
   devices: DeviceRecord[];
   collectors: CollectorRecord[];
   activityRules: DigitalActivityRule[];
+  patternRecords: PatternRecord[];
+  deviceSyncCursors?: Record<string, DeviceSyncCursor>;
+  deviceSyncSuppressedIds?: string[];
+  deviceSyncDeletedObservationIds?: string[];
 }
 
 let memoryState: WebState | null = null;
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-function readBrowserState(): WebState | null {
+async function readBrowserState(): Promise<WebState | null> {
+  const database = await browserDatabase();
+  if (database) {
+    const state = await databaseState(database);
+    if (state) return state;
+  }
   if (typeof localStorage === 'undefined') return memoryState;
   const stored = localStorage.getItem(STORAGE_KEY);
   if (!stored) return null;
-  try {
-    return JSON.parse(stored) as WebState;
-  } catch {
+  // Preserve malformed legacy data for recovery rather than deleting it.
+  const state = JSON.parse(stored) as WebState;
+  if (database) {
+    await databaseState(database, state);
     localStorage.removeItem(STORAGE_KEY);
-    return null;
   }
+  return state;
+}
+
+let browserDatabasePromise: Promise<IDBDatabase> | undefined;
+function browserDatabase(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  browserDatabasePromise ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('atira.local.repository', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('state');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => { browserDatabasePromise = undefined; reject(request.error); };
+    request.onblocked = () => { browserDatabasePromise = undefined; reject(new Error('Close other ATIRA preview tabs and try again.')); };
+  });
+  return browserDatabasePromise;
+}
+
+function databaseState(database: IDBDatabase, state?: WebState): Promise<WebState | null> {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('state', state ? 'readwrite' : 'readonly');
+    const request = state ? transaction.objectStore('state').put(state, 'repository') : transaction.objectStore('state').get('repository');
+    transaction.oncomplete = () => resolve(state ?? request.result ?? null);
+    transaction.onabort = () => reject(transaction.error ?? new Error('ATIRA could not save its browser data.'));
+    transaction.onerror = () => reject(transaction.error);
+  });
 }
 
 async function readState(): Promise<WebState | null> {
@@ -54,13 +90,37 @@ async function writeState(state: WebState) {
     await globalThis.atiraDesktop.repository.write(state);
     return;
   }
-  if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  const database = await browserDatabase();
+  if (database) await databaseState(database, state);
+  else if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
 class WebTimelineRepository implements TimelineRepository {
+  async mergePairedDeviceSnapshot(incoming: PairedDeviceImport, options?: { restoreRemovedDevice: boolean }) {
+    if (!globalThis.atiraDesktop?.deviceSync) throw new Error('Paired imports require the updated installed Windows app.');
+    const state = await readState();
+    if (!state) throw new Error('Repository has not been initialized.');
+    if (options?.restoreRemovedDevice === true) state.deviceSyncSuppressedIds = (state.deviceSyncSuppressedIds ?? []).filter((id) => id !== incoming.snapshot.device.id);
+    const result = mergePairedDeviceSnapshot(state, incoming);
+    if (!result.replay) await writeState(result.state);
+    return { imported: result.imported, deleted: result.deleted, replay: result.replay };
+  }
+
+  async removePairedDevice(deviceId: string) {
+    const state = await readState(); if (!state) throw new Error('Repository has not been initialized.');
+    if (!Object.values(state.deviceSyncCursors ?? {}).some((item) => item.deviceId === deviceId)) return;
+    state.deviceSyncSuppressedIds = [...new Set([...(state.deviceSyncSuppressedIds ?? []), deviceId])];
+    state.observations = state.observations.filter((item) => item.deviceId !== deviceId);
+    state.devices = state.devices.filter((item) => item.id !== deviceId);
+    state.collectors = state.collectors.filter((item) => item.deviceId !== deviceId);
+    state.activityRules = state.activityRules.filter((item) => item.deviceId !== deviceId);
+    const ids = new Set(state.observations.map((item) => item.id));
+    state.patternRecords = state.patternRecords.filter((item) => item.observationIds.every((id) => ids.has(id)));
+    await writeState(state);
+  }
   async initialize(seedDays: DayRecord[]) {
     const encryptedExisting = await readState();
-    const legacyBrowserState = globalThis.atiraDesktop && !encryptedExisting ? readBrowserState() : null;
+    const legacyBrowserState = globalThis.atiraDesktop && !encryptedExisting ? await readBrowserState() : null;
     const existing = encryptedExisting ?? legacyBrowserState;
     if (existing?.schemaVersion === DATABASE_SCHEMA_VERSION) {
       if (legacyBrowserState) {
@@ -86,6 +146,7 @@ class WebTimelineRepository implements TimelineRepository {
         devices: existing.devices ?? legacyDevices(migratedObservations),
         collectors: existing.collectors ?? legacyCollectors(migratedObservations),
         activityRules: existing.activityRules ?? [],
+        patternRecords: existing.patternRecords ?? [],
       });
       if (legacyBrowserState && typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
       return;
@@ -103,6 +164,7 @@ class WebTimelineRepository implements TimelineRepository {
       devices: [],
       collectors: [],
       activityRules: [],
+      patternRecords: [],
     });
   }
 
@@ -110,12 +172,31 @@ class WebTimelineRepository implements TimelineRepository {
     return clone((await readState())?.days ?? []);
   }
 
-  async upsertDay(day: DayRecord) {
+  async upsertDay(day: DayRecord, options?: { requiredDesktopObservationIds: string[] }) {
+    await this.upsertDays([day], options);
+  }
+
+  async upsertDays(days: DayRecord[], options?: { requiredDesktopObservationIds: string[] }) {
+    if (days.length === 0) return;
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
-    const index = state.days.findIndex((item) => item.id === day.id);
-    if (index >= 0) state.days[index] = clone(day);
-    else state.days.push(clone(day));
+    if (options) {
+      const retained = new Set(state.observations.filter((item) => item.source === 'desktop').map((item) => item.id));
+      if (options.requiredDesktopObservationIds.some((id) => !retained.has(id))) return;
+    }
+    let changed = false;
+    for (const day of days) {
+      const index = state.days.findIndex((item) => item.id === day.id);
+      if (index >= 0) {
+        if (JSON.stringify(state.days[index]) === JSON.stringify(day)) continue;
+        state.days[index] = clone(day);
+        changed = true;
+      } else {
+        state.days.push(clone(day));
+        changed = true;
+      }
+    }
+    if (!changed) return;
     state.days.sort((a, b) => a.id.localeCompare(b.id));
     await writeState(state);
   }
@@ -135,21 +216,36 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     const incomingById = new Map(observations.map((item) => [item.id, item]));
+    let changed = false;
     state.observations = state.observations.map((item) => {
       const incoming = incomingById.get(item.id);
       if (!incoming) return item;
+      if (item.deviceId && incoming.deviceId && item.deviceId !== incoming.deviceId && !item.deviceId.startsWith('legacy-')) throw new Error('An observation identity belongs to another device.');
       incomingById.delete(item.id);
+      const nextDeviceId = incoming.deviceId ?? item.deviceId;
+      const nextCollectorId = incoming.collectorId ?? item.collectorId;
+      if (nextDeviceId === item.deviceId && nextCollectorId === item.collectorId) return item;
+      changed = true;
       return clone({
         ...item,
-        deviceId: incoming.deviceId ?? item.deviceId,
-        collectorId: incoming.collectorId ?? item.collectorId,
+        deviceId: nextDeviceId,
+        collectorId: nextCollectorId,
       });
     });
-    state.observations.push(...clone([...incomingById.values()]));
+    if (incomingById.size > 0) {
+      state.observations.push(...clone([...incomingById.values()]));
+      changed = true;
+    }
     const referencedDeviceIds = new Set(state.observations.map((item) => item.deviceId).filter((id): id is string => id != null));
     const referencedCollectorIds = new Set(state.observations.map((item) => item.collectorId).filter((id): id is string => id != null));
-    state.devices = state.devices.filter((device) => !device.id.startsWith('legacy-') || referencedDeviceIds.has(device.id));
-    state.collectors = state.collectors.filter((collector) => collector.provider !== 'legacy_import' || referencedCollectorIds.has(collector.id));
+    const nextDevices = state.devices.filter((device) => !device.id.startsWith('legacy-') || referencedDeviceIds.has(device.id));
+    const nextCollectors = state.collectors.filter((collector) => collector.provider !== 'legacy_import' || referencedCollectorIds.has(collector.id));
+    if (nextDevices.length !== state.devices.length || nextCollectors.length !== state.collectors.length) {
+      state.devices = nextDevices;
+      state.collectors = nextCollectors;
+      changed = true;
+    }
+    if (!changed) return;
     await writeState(state);
   }
 
@@ -169,7 +265,11 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     const before = state.observations.length;
+    const remoteIds = new Set(Object.values(state.deviceSyncCursors ?? {}).map((item) => item.deviceId));
+    state.deviceSyncDeletedObservationIds = [...new Set([...(state.deviceSyncDeletedObservationIds ?? []), ...state.observations.filter((item) => item.deviceId && remoteIds.has(item.deviceId) && observationMatches(item, query)).map((item) => item.id)])];
     state.observations = state.observations.filter((item) => !observationMatches(item, query));
+    const retainedIds = new Set(state.observations.map((item) => item.id));
+    state.patternRecords = (state.patternRecords ?? []).filter((record) => record.observationIds.every((id) => retainedIds.has(id)));
     await writeState(state);
     return before - state.observations.length;
   }
@@ -182,8 +282,13 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     const index = state.devices.findIndex((item) => item.id === device.id);
-    if (index >= 0) state.devices[index] = clone({ ...state.devices[index], ...device });
-    else state.devices.push(clone(device));
+    if (index >= 0) {
+      const next = clone({ ...state.devices[index], ...device, role: device.role ?? state.devices[index].role });
+      if (JSON.stringify(state.devices[index]) === JSON.stringify(next)) return;
+      state.devices[index] = next;
+    } else {
+      state.devices.push(clone(device));
+    }
     await writeState(state);
   }
 
@@ -191,12 +296,10 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     if (device.id.startsWith('legacy-') || device.deviceClass !== 'computer' || device.platform !== 'windows') return 0;
-    // Until cross-device sync exists, every Windows companion identity in this
-    // repository was created by an earlier collector on this same installation.
+    // Only explicit legacy identities are aliases. Another real Windows
+    // companion is a separate computer, even when its provider is identical.
     const legacyDeviceIds = new Set(state.devices
-      .filter((item) => item.id !== device.id && item.deviceClass === 'computer' && item.platform === 'windows' && (
-        item.id.startsWith('legacy-desktop-') || state.collectors.some((candidate) => candidate.deviceId === item.id && candidate.provider === 'atira_windows_companion')
-      ))
+      .filter((item) => item.id !== device.id && item.deviceClass === 'computer' && item.platform === 'windows' && item.id.startsWith('legacy-desktop-'))
       .map((item) => item.id));
     legacyDeviceIds.add('legacy-desktop-device');
     let reconciled = 0;
@@ -208,8 +311,10 @@ class WebTimelineRepository implements TimelineRepository {
     const currentRules = new Map(state.activityRules
       .filter((rule) => rule.deviceId === device.id)
       .map((rule) => [rule.applicationId, rule]));
+    let rulesChanged = false;
     const movedRules = state.activityRules.flatMap((rule): DigitalActivityRule[] => {
       if (!legacyDeviceIds.has(rule.deviceId)) return [rule];
+      rulesChanged = true;
       if (currentRules.has(rule.applicationId)) return [];
       const moved = { ...rule, id: `${device.id}:${rule.applicationId}`, deviceId: device.id, updatedAt: new Date().toISOString() };
       currentRules.set(rule.applicationId, moved);
@@ -218,8 +323,12 @@ class WebTimelineRepository implements TimelineRepository {
     state.activityRules = movedRules;
     const referencedDevices = new Set(state.observations.map((item) => item.deviceId));
     const referencedCollectors = new Set(state.observations.map((item) => item.collectorId));
-    state.devices = state.devices.filter((item) => !legacyDeviceIds.has(item.id) || referencedDevices.has(item.id));
-    state.collectors = state.collectors.filter((item) => !legacyDeviceIds.has(item.deviceId) || referencedCollectors.has(item.id));
+    const nextDevices = state.devices.filter((item) => !legacyDeviceIds.has(item.id) || referencedDevices.has(item.id));
+    const nextCollectors = state.collectors.filter((item) => !legacyDeviceIds.has(item.deviceId) || referencedCollectors.has(item.id));
+    const pruned = nextDevices.length !== state.devices.length || nextCollectors.length !== state.collectors.length;
+    if (reconciled === 0 && !rulesChanged && !pruned) return 0;
+    state.devices = nextDevices;
+    state.collectors = nextCollectors;
     await writeState(state);
     return reconciled;
   }
@@ -253,8 +362,13 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     const index = state.collectors.findIndex((item) => item.id === collector.id);
-    if (index >= 0) state.collectors[index] = clone({ ...state.collectors[index], ...collector });
-    else state.collectors.push(clone(collector));
+    if (index >= 0) {
+      const next = clone({ ...state.collectors[index], ...collector });
+      if (JSON.stringify(state.collectors[index]) === JSON.stringify(next)) return;
+      state.collectors[index] = next;
+    } else {
+      state.collectors.push(clone(collector));
+    }
     await writeState(state);
   }
 
@@ -281,8 +395,12 @@ class WebTimelineRepository implements TimelineRepository {
     const state = await readState();
     if (!state) throw new Error('Repository has not been initialized.');
     const index = state.collectorStatuses.findIndex((item) => item.source === status.source);
-    if (index >= 0) state.collectorStatuses[index] = clone(status);
-    else state.collectorStatuses.push(clone(status));
+    if (index >= 0) {
+      if (JSON.stringify(state.collectorStatuses[index]) === JSON.stringify(status)) return;
+      state.collectorStatuses[index] = clone(status);
+    } else {
+      state.collectorStatuses.push(clone(status));
+    }
     await writeState(state);
   }
 
@@ -299,6 +417,37 @@ class WebTimelineRepository implements TimelineRepository {
       collectorCount: state?.collectors?.length ?? 0,
       activityRuleCount: state?.activityRules?.length ?? 0,
     };
+  }
+
+  async listPatternRecords() { return clone((await readState())?.patternRecords ?? []); }
+
+  async replacePatternRecords(records: PatternRecord[]) {
+    const state = await readState();
+    if (!state) throw new Error('Repository has not been initialized.');
+    const next = clone(reconcileBehaviorPatterns(records, state.patternRecords ?? [], new Set(state.observations.map((item) => item.id))));
+    if (JSON.stringify(state.patternRecords ?? []) === JSON.stringify(next)) return;
+    state.patternRecords = next;
+    await writeState(state);
+  }
+
+  async setPatternFeedback(id: string, answer: 'fits' | 'does_not_fit' | null) {
+    const state = await readState();
+    const record = state?.patternRecords?.find((item) => item.id === id);
+    if (!state || !record) throw new Error('This pattern is no longer available.');
+    if (!answer && record.dormant && !record.explanationAnalysis) state.patternRecords = state.patternRecords.filter((item) => item.id !== id);
+    else {
+      Object.assign(record, withPatternFeedback(record, answer));
+      if (!answer) delete record.feedback;
+    }
+    await writeState(state);
+  }
+
+  async setExplanationFeedback(patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null) {
+    const state = await readState();
+    const record = state?.patternRecords?.find((item) => item.id === patternId);
+    if (!state || !record) throw new Error('This pattern is no longer available.');
+    Object.assign(record, withExplanationFeedback(record, explanationId, answer));
+    await writeState(state);
   }
 }
 
@@ -361,7 +510,30 @@ function legacyCollectors(observations: RawObservation[]): CollectorRecord[] {
   }));
 }
 
-const repository = new WebTimelineRepository();
+// Serialize the entire read-modify-write transaction, not just the final disk write.
+// IPC reads return independent snapshots; without this, concurrent imports/settings
+// silently overwrite each other's observations, devices or corrections.
+let mutationQueue: Promise<unknown> = Promise.resolve();
+const mutationMethods = new Set<PropertyKey>([
+  'initialize', 'upsertDay', 'upsertDays', 'saveEvent', 'appendObservations', 'deleteObservations',
+  'upsertDevice', 'reconcileLegacyDesktopIdentity', 'upsertDigitalActivityRule',
+  'deleteDigitalActivityRule', 'upsertCollector', 'replaceLocationSegments', 'upsertCollectorStatus',
+  'replacePatternRecords', 'setPatternFeedback', 'setExplanationFeedback',
+  'mergePairedDeviceSnapshot', 'removePairedDevice',
+]);
+const repository = new Proxy(new WebTimelineRepository(), {
+  get(target, property, receiver) {
+    const value = Reflect.get(target, property, receiver);
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]) => {
+      if (!mutationMethods.has(property)) return mutationQueue.then(() => value.apply(target, args));
+      const operation = mutationQueue.then(() => value.apply(target, args));
+      // A failed operation must reject its caller without poisoning later work.
+      mutationQueue = operation.catch(() => undefined);
+      return operation;
+    };
+  },
+});
 
 export function getTimelineRepository(): TimelineRepository {
   return repository;

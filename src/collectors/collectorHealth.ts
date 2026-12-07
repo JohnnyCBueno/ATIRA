@@ -49,7 +49,9 @@ export function assessCollectorHealth(status: CollectorStatus, checkedAt = new D
   if (status.state === 'permission_required' || status.state === 'permission_denied') return result(status, 'setup_required', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
   if (status.state === 'missing_coverage') return result(status, 'coverage_gap', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
   if (status.state === 'temporarily_unavailable' || operationalState === 'offline') return result(status, 'offline', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
+  if (reportedAt == null || reportedAt > checkedAtMs + 5000) return result(status, 'unknown', operationalState, checkedAt, staleAfterSeconds, undefined, 'The health timestamp is missing or invalid; current collection is not verified.');
   if (ageSeconds != null && ageSeconds > staleAfterSeconds) return result(status, 'delayed', operationalState, checkedAt, staleAfterSeconds, ageSeconds, `ATIRA has not received a ${status.source} health update for ${ageSeconds}s.`);
+  if (operationalState === 'unknown') return result(status, 'unknown', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
   if (status.state === 'available_full' || status.state === 'available_limited' || status.state === 'report_only') return result(status, 'healthy', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
   return result(status, 'unknown', operationalState, checkedAt, staleAfterSeconds, ageSeconds, status.detail);
 }

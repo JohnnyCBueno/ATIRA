@@ -4,6 +4,20 @@ This roadmap sequences the prototype around the product's actual force multiplie
 
 ## Current checkpoint
 
+December 6 architecture lock & execution plan: [locked three-pillar architecture and development plan](2026-12-06-ARCHITECTURE_AND_DEV_PLAN.md). Commits ATIRA to motion-gated background location, Stage 1 Apple Health / Health Connect (deferring cloud aggregators to Stage 2), worldwide in-app `DeviceActivityMonitor` named-app tracking with a Focus/App Controls tab, and E2EE cross-device sync — plus Block 1 Windows reliability, storage-write batching, read caching, and security/UI polish.
+
+October 11 period increment: [source-backed week and month insights](2026-10-11-PERIOD_INSIGHTS.md). Week/month now share the normalized day evidence foundation, with computer filters, review isolation, a weekly line, compact monthly heatmap, category ring and evidence-qualified explanations. The separate Patterns projection still needs consistency work. Source/preview only; desktop packaging/update/installation remain deferred.
+
+October 11 day-readout increment: [day explanations, chronological sessions and optional context](2026-10-11-DAY_READOUT_AND_CONTEXT.md). Timeline now explains captured computer activity and supports inline app/site-purpose clarification; context settings search the complete collection with filters and pagination. Day narratives and app details share eligible normalized sessions. Source/preview only. The user has explicitly deferred desktop packaging/update/installation while more improvements are developed.
+
+October 11 follow-up: [shared recording status and insight polish](2026-10-11-RECORDING_STATUS_AND_POLISH.md). Current recording, successful imports and saved history now have distinct presentation; empty today stays selectable and warnings/details no longer dominate the insight panels. Preview/source only; installed alpha unchanged.
+
+October 11 source increment: [device-scoped insights, browser meaning and passive-first clarification](2026-10-11-DEVICE_SCOPED_INSIGHTS.md). Patterns now leads with readable findings, explicit computer scope/freshness and recording-quality warnings. Optional site-purpose answers reuse reversible per-device rules. This increment is in the preview/source, not the running installed alpha.
+
+October implementation checkpoint: [recording reliability, persisted discoveries and richer visualisations](2026-10-01-NEXT_STAGE_HANDOFF.md). The implementation is in source; an existing installed desktop app does not change until updated.
+
+October 1 evening source increment: [held-out personal baselines and adaptive location](2026-10-01-PERSONAL_BASELINES_AND_LOCATION.md). Personal-change discoveries are wired into the live source pipeline. Permissioned native location now has an adaptive request policy and bounded foreground precision. Physical-phone accuracy, battery and lifecycle behavior are still release gates. Installed desktop 1.0.11 is deliberately left unchanged during real-day/overnight validation.
+
 ATIRA currently has:
 
 - an adaptive web/mobile product shell and packaged Windows alpha;
@@ -97,7 +111,18 @@ The implementation now includes reversible device-scoped application/domain rule
 
 Exit condition: deterministic scenarios can produce or block cross-source candidates for the right reasons, while Windows-only evidence remains in a truthful single-source learning state. **Met at the pure-engine level; real-source integration remains pending.**
 
-### Cross-cutting personal ontology and hypothesis engine (next brain milestone)
+### Cross-cutting policy-aware data plane (architectural direction accepted)
+
+- Use an end-to-end encrypted user vault only for observations whose source permits synchronization.
+- Keep restricted Apple Screen Time and other source-controlled evidence inside its permitted device or extension boundary.
+- Make the ontology engine portable so permitted context can move to restricted evidence rather than forcing restricted evidence into a central cloud.
+- Add residency, transfer-policy and temporal-precision metadata to evidence and derived decision records.
+- Treat derived assertions as inheriting the restrictions of their supporting evidence until a narrower export is explicitly permitted.
+- Preserve separate iPhone, iPad, Android, Windows and macOS device identities throughout synchronization and reasoning.
+
+Exit condition: a decision record can combine synchronized context with local-only evidence without exporting the restricted observation, and the same schema supports both fully local and end-to-end encrypted sources.
+
+### Cross-cutting personal ontology and hypothesis engine (pure-engine foundation implemented)
 
 - Represent observations, reconstructed episodes, context, recurring-event clusters, hypotheses, predictions and personal tendencies in a versioned temporal event graph.
 - Construct context envelopes before, during and after every meaningful episode across immediate, daily, cyclical and longitudinal horizons.
@@ -108,7 +133,7 @@ Exit condition: deterministic scenarios can produce or block cross-source candid
 - Promote repeatedly predictive hypotheses from episode judgments to recurring patterns and finally scoped personal tendencies with evidence, confidence and decay.
 - Produce a versioned decision record for every interpretation so assertive consumer language never requires an opaque engine.
 
-Exit condition: a synthetic multi-week scenario such as recurring Teams calls with different physiological responses produces competing explanations, selects between meeting-linked arousal and preceding exercise using temporal evidence, predicts a later occurrence, and changes its judgment after contradictory evidence or correction.
+Exit condition: a synthetic multi-week scenario such as recurring Teams calls with different physiological responses produces competing explanations, selects between episode-linked physiological demand and preceding exercise using temporal evidence, predicts a later occurrence, and changes its judgment after contradictory evidence or correction. **Met at the pure-engine level; real-source calibration, persistence and UI integration remain pending.**
 
 ### Phase 3 - Dedicated phone collectors and real location (deferred until a hardware path is available)
 
@@ -116,6 +141,7 @@ Exit condition: a synthetic multi-week scenario such as recurring Teams calls wi
 - Build iOS Core Location, motion, HealthKit, and the region/capability-appropriate Screen Time experience when macOS/Xcode and signing access are available.
 - Test permission, background execution, battery, and missing-coverage behavior on real hardware.
 - Preserve explicit capability states: unavailable data is not zero activity.
+- Evaluate iOS Screen Time through the capability ladder and research harness in `Docs/integrations/IOS_SCREEN_TIME_STRATEGY.md`; do not make unvalidated thresholds or export of restricted Apple data a product dependency.
 
 Exit condition: a real phone can provide continuous place/movement evidence and the platform-available digital evidence with honest coverage.
 

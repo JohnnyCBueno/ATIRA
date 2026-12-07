@@ -1,4 +1,6 @@
 import * as SQLite from 'expo-sqlite';
+import { PatternRecord, reconcileBehaviorPatterns, withPatternFeedback, withExplanationFeedback } from '../analytics/behaviorPatterns';
+import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
 import { DayPlace, DayRecord, DigitalActivityRule, EventCategory, EventState, EvidenceItem, TimelineEvent } from '../domain/types';
 import {
   CapabilityState,
@@ -91,6 +93,7 @@ interface DeviceRow {
   device_class: DeviceRecord['deviceClass'];
   platform: DeviceRecord['platform'];
   label: string;
+  role: DeviceRecord['role'] | null;
   created_at: string;
   updated_at: string;
 }
@@ -129,7 +132,8 @@ async function migrate(database: SQLite.SQLiteDatabase) {
   await database.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const versionRow = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let currentVersion = versionRow?.user_version ?? 0;
-  if (currentVersion >= DATABASE_SCHEMA_VERSION) return;
+  if (currentVersion > DATABASE_SCHEMA_VERSION) throw new Error('This ATIRA data store was created by a newer application version.');
+  if (currentVersion === DATABASE_SCHEMA_VERSION) return;
 
   if (currentVersion === 0) {
     await database.execAsync(`
@@ -343,6 +347,12 @@ async function migrate(database: SQLite.SQLiteDatabase) {
     currentVersion = 7;
   }
 
+  if (currentVersion < 8) {
+    await database.execAsync('CREATE TABLE IF NOT EXISTS pattern_records (id TEXT PRIMARY KEY NOT NULL, payload_json TEXT NOT NULL)');
+  }
+
+  if (currentVersion < 9) await ensureColumn(database, 'devices', 'role', 'TEXT');
+
   await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION}`);
 }
 
@@ -504,9 +514,26 @@ class NativeTimelineRepository implements TimelineRepository {
     }));
   }
 
-  async upsertDay(day: DayRecord) {
+  async upsertDay(day: DayRecord, options?: { requiredDesktopObservationIds: string[] }) {
+    await this.upsertDays([day], options);
+  }
+
+  async upsertDays(days: DayRecord[], options?: { requiredDesktopObservationIds: string[] }) {
+    if (days.length === 0) return;
     const database = await getDatabase();
     await withExclusiveKeyedTransaction(database, async (transaction) => {
+      if (options) {
+        const rows = await transaction.getAllAsync<{ id: string }>("SELECT id FROM raw_observations WHERE source = 'desktop'");
+        const retained = new Set(rows.map((item) => item.id));
+        if (options.requiredDesktopObservationIds.some((id) => !retained.has(id))) return;
+      }
+      for (const day of days) {
+        await this.writeDayInTransaction(transaction, day);
+      }
+    });
+  }
+
+  private async writeDayInTransaction(transaction: SQLite.SQLiteDatabase, day: DayRecord) {
       const eventIds = await transaction.getAllAsync<{ id: string }>('SELECT id FROM timeline_events WHERE day_id = ?', day.id);
       for (const event of eventIds) await transaction.runAsync('DELETE FROM evidence_items WHERE event_id = ?', event.id);
       await transaction.runAsync('DELETE FROM timeline_events WHERE day_id = ?', day.id);
@@ -531,7 +558,6 @@ class NativeTimelineRepository implements TimelineRepository {
         day.desktopUsages ? JSON.stringify(day.desktopUsages) : null,
       );
       for (const [eventIndex, event] of day.events.entries()) await insertEvent(transaction, day.id, event, eventIndex);
-    });
   }
 
   async saveEvent(dayId: string, event: TimelineEvent, correction: EventCorrection) {
@@ -641,8 +667,18 @@ class NativeTimelineRepository implements TimelineRepository {
     if (query.from) { clauses.push('started_at >= ?'); parameters.push(query.from); }
     if (query.to) { clauses.push('started_at <= ?'); parameters.push(query.to); }
     const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
-    const result = await database.runAsync(`DELETE FROM raw_observations${where}`, parameters);
-    return result.changes;
+    let deleted = 0;
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      const result = await transaction.runAsync(`DELETE FROM raw_observations${where}`, parameters);
+      deleted = result.changes;
+      const ids = new Set((await transaction.getAllAsync<{ id: string }>('SELECT id FROM raw_observations')).map((item) => item.id));
+      const records = await transaction.getAllAsync<{ id: string; payload_json: string }>('SELECT id, payload_json FROM pattern_records');
+      for (const row of records) {
+        const record = JSON.parse(row.payload_json) as PatternRecord;
+        if (record.observationIds.some((id) => !ids.has(id))) await transaction.runAsync('DELETE FROM pattern_records WHERE id = ?', row.id);
+      }
+    });
+    return deleted;
   }
 
   async listDevices(): Promise<DeviceRecord[]> {
@@ -653,6 +689,7 @@ class NativeTimelineRepository implements TimelineRepository {
       deviceClass: row.device_class,
       platform: row.platform,
       label: row.label,
+      role: row.role ?? undefined,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
@@ -661,19 +698,21 @@ class NativeTimelineRepository implements TimelineRepository {
   async upsertDevice(device: DeviceRecord) {
     const database = await getDatabase();
     await database.runAsync(
-      `INSERT INTO devices (id, device_class, platform, label, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO devices (id, device_class, platform, label, created_at, updated_at, role)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          device_class = excluded.device_class,
          platform = excluded.platform,
          label = excluded.label,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         role = COALESCE(excluded.role, devices.role)`,
       device.id,
       device.deviceClass,
       device.platform,
       device.label,
       device.createdAt,
       device.updatedAt,
+      device.role ?? null,
     );
   }
 
@@ -684,11 +723,7 @@ class NativeTimelineRepository implements TimelineRepository {
     const rows = await database.getAllAsync<{ id: string }>(
       `SELECT id FROM devices
        WHERE id <> ? AND device_class = 'computer' AND platform = 'windows'
-         AND (id LIKE 'legacy-desktop-%' OR EXISTS (
-           SELECT 1 FROM registered_collectors
-           WHERE registered_collectors.device_id = devices.id
-             AND registered_collectors.provider = 'atira_windows_companion'
-         ))`,
+           AND id LIKE 'legacy-desktop-%'`,
       device.id,
     );
     for (const row of rows) if (!legacyIds.includes(row.id)) legacyIds.push(row.id);
@@ -878,6 +913,49 @@ class NativeTimelineRepository implements TimelineRepository {
       collectorCount: collectorRow?.count ?? 0,
       activityRuleCount: activityRuleRow?.count ?? 0,
     };
+  }
+
+  async listPatternRecords(): Promise<PatternRecord[]> {
+    const database = await getDatabase();
+    const rows = await database.getAllAsync<{ payload_json: string }>('SELECT payload_json FROM pattern_records ORDER BY id');
+    return rows.map((row) => JSON.parse(row.payload_json) as PatternRecord);
+  }
+
+  async replacePatternRecords(records: PatternRecord[]) {
+    const database = await getDatabase();
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      const rows = await transaction.getAllAsync<{ payload_json: string }>('SELECT payload_json FROM pattern_records');
+      const previous = rows.map((row) => JSON.parse(row.payload_json) as PatternRecord);
+      const retainedIds = new Set((await transaction.getAllAsync<{ id: string }>('SELECT id FROM raw_observations')).map((item) => item.id));
+      await transaction.runAsync('DELETE FROM pattern_records');
+      for (const record of reconcileBehaviorPatterns(records, previous, retainedIds)) {
+        await transaction.runAsync('INSERT INTO pattern_records (id, payload_json) VALUES (?, ?)', record.id, JSON.stringify(record));
+      }
+    });
+  }
+
+  async setPatternFeedback(id: string, answer: 'fits' | 'does_not_fit' | null) {
+    const database = await getDatabase();
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      const row = await transaction.getFirstAsync<{ payload_json: string }>('SELECT payload_json FROM pattern_records WHERE id = ?', id);
+      if (!row) throw new Error('This pattern is no longer available.');
+      const record = JSON.parse(row.payload_json) as PatternRecord;
+      if (!answer && record.dormant && !record.explanationAnalysis) {
+        await transaction.runAsync('DELETE FROM pattern_records WHERE id = ?', id);
+        return;
+      }
+      await transaction.runAsync('UPDATE pattern_records SET payload_json = ? WHERE id = ?', JSON.stringify(withPatternFeedback(record, answer)), id);
+    });
+  }
+
+  async setExplanationFeedback(patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null) {
+    const database = await getDatabase();
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      const row = await transaction.getFirstAsync<{ payload_json: string }>('SELECT payload_json FROM pattern_records WHERE id = ?', patternId);
+      if (!row) throw new Error('This pattern is no longer available.');
+      const record = JSON.parse(row.payload_json) as PatternRecord;
+      await transaction.runAsync('UPDATE pattern_records SET payload_json = ? WHERE id = ?', JSON.stringify(withExplanationFeedback(record, explanationId, answer)), patternId);
+    });
   }
 }
 

@@ -2,7 +2,7 @@
 
 ## Ontological reasoning and audit guide
 
-**Status:** implemented foundation, not a validated personal model  
+**Status:** event-graph and hypothesis foundation implemented; not a validated personal model
 **Audience:** product owner, engineers, future reviewers, and anyone evaluating whether an ATIRA insight deserves trust
 
 ATIRA's central problem is not collecting the largest possible pile of data. It is deciding what that data permits the product to say about a person's lived reality.
@@ -66,7 +66,7 @@ A plausible moment does not automatically become a life pattern. A longitudinal 
 
 ## Target architecture: a living personal event graph
 
-The implemented pairwise rules are scaffolding. The destination is not a catalogue of isolated rules such as “phone plus idle equals attention shift.” It is a time-aware event graph in which every recorded action can become context for every other action when the relationship has potential explanatory value.
+The pairwise rules remain useful scaffolding. ATIRA now also has a first time-aware event graph in which every recorded action can become context for another action when the relationship has potential explanatory value. The first implemented hypothesis family compares physiological responses around recurring episodes; the broader catalogue remains future work.
 
 The graph contains several kinds of node:
 
@@ -471,13 +471,13 @@ The following are known limitations, not hidden implementation details:
 - Collector coverage windows are part of the reasoning contract but are not yet fully emitted and persisted across all collectors.
 - Rule thresholds and confidence weights are engineering priors, not empirically calibrated probabilities.
 - Only four narrow moment rules exist.
-- The living event graph, context envelopes, recurring-event clustering, hypothesis competition and prediction ledger described above are target architecture, not implemented code.
+- The event graph, context envelopes, recurring-event clustering, first competing-hypothesis family, prediction ledger and decision records are implemented as a pure engine, but are not yet persisted or wired to live multi-source data.
 - Source independence is currently coarser than a complete sensor/provider dependency graph.
 - Confirmation history is evaluated by the pure policy but is not yet a durable, synced learning system.
 - Longitudinal analysis uses Pearson correlation and does not yet control for confounding, trends, seasonality, autocorrelation, or multiple testing.
 - A user confirmation sets the candidate instance to confirmed; broader learning from repeated confirmations needs its own explicit contract.
 - There is no causal model, hypothesis generator, learned personal-tendency model, medical inference system, or hidden LLM deciding what happened yet.
-- Rule and model versioning must be added before insights are persisted as durable product claims.
+- The ontology and recurring-response rules are versioned; storage migrations and durable persistence policy are still required before claims are retained across releases.
 
 These limitations define the next work rather than invalidate the foundation. The engine already encodes the essential discipline: preserve epistemic boundaries, require coverage and independent support, expose contradictions, and abstain when the evidence cannot carry the claim.
 
@@ -500,3 +500,6 @@ This avoids two bad extremes: asking a product owner to trust a black box, or re
 - [`src/triangulation/confirmationPolicy.ts`](../../src/triangulation/confirmationPolicy.ts) limits and prioritizes yes/no questions.
 - [`src/triangulation/longitudinalAssociationEngine.ts`](../../src/triangulation/longitudinalAssociationEngine.ts) applies the current cross-source maturity gates.
 - [`src/triangulation/temporalFusionEngine.test.ts`](../../src/triangulation/temporalFusionEngine.test.ts), [`coverageEngine.test.ts`](../../src/triangulation/coverageEngine.test.ts), [`confirmationPolicy.test.ts`](../../src/triangulation/confirmationPolicy.test.ts), and [`longitudinalAssociationEngine.test.ts`](../../src/triangulation/longitudinalAssociationEngine.test.ts) form the executable scenario ledger.
+- [`src/ontology/personalOntologyEngine.ts`](../../src/ontology/personalOntologyEngine.ts) orchestrates episode reconstruction, recurring clusters, context envelopes, competing hypotheses, predictions, decision records and the temporal graph.
+- [`src/ontology/personalOntologyEngine.test.ts`](../../src/ontology/personalOntologyEngine.test.ts) proves the recurring-call, exercise-alternative, prediction, correction and policy-inheritance scenarios.
+- [`ONTOLOGY_IMPLEMENTATION_REVIEW.md`](ONTOLOGY_IMPLEMENTATION_REVIEW.md) is the product-owner review packet for the first implemented hypothesis family.

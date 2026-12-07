@@ -11,7 +11,8 @@ import {
   DigitalSignal,
   EvidenceSource,
 } from '../domain/types';
-import { normalizeDigitalSessions } from '../reconstruction/digitalSessionNormalizer';
+import { clipDigitalSession, normalizeDigitalSessions, splitDigitalSessionByDay, isUnverifiedOvernightForeground } from '../reconstruction/digitalSessionNormalizer';
+import { measureCrossDeviceTime } from './deviceContextPatterns';
 
 const rangeDays: Record<DigitalAuditRange, number> = { '7d': 7, '30d': 30, '90d': 90 };
 
@@ -44,11 +45,12 @@ export function buildDigitalAudit(
   now = new Date(),
 ): DigitalAudit {
   const expectedDayCount = rangeDays[range];
-  const end = endOfLocalDay(now);
+  const end = now;
   const start = startOfLocalDay(addLocalDays(end, -(expectedDayCount - 1)));
   const priorEnd = new Date(start.getTime() - 1);
   const priorStart = startOfLocalDay(addLocalDays(start, -expectedDayCount));
-  const allSessions = normalizeSessions(observations, devices, rules);
+  const eligibleObservations = observations.filter((o) => o.payload.mocked !== true && o.quality >= .5 && Date.parse(o.capturedAt) <= +now);
+  const allSessions = sessionsWithin(normalizeSessions(eligibleObservations, devices, rules), new Date(0), now);
   const currentSessions = sessionsWithin(allSessions, start, end);
   const priorSessions = sessionsWithin(allSessions, priorStart, priorEnd);
   const days = summarizeDays(currentSessions, start, expectedDayCount);
@@ -63,6 +65,8 @@ export function buildDigitalAudit(
   const insights = buildEstablishedInsights(allSessions, currentSessions, range);
 
   return {
+    elapsedSeconds: measureCrossDeviceTime(currentSessions).elapsedSeconds,
+    simultaneousDeviceSeconds: measureCrossDeviceTime(currentSessions).overlappingSeconds,
     range,
     startedAt: start.toISOString(),
     endedAt: end.toISOString(),
@@ -77,18 +81,33 @@ export function buildDigitalAudit(
     applications,
     days,
     hours: summarizeHours(currentSessions),
+    dayHours: days.flatMap((day) => summarizeHours(currentSessions.filter((item) => localDayId(new Date(item.startedAt)) === day.dayId)).map((hour) => ({ dayId: day.dayId, weekday: new Date(`${day.dayId}T12:00:00`).getDay(), hour: hour.hour, totalSeconds: hour.totalSeconds, workSeconds: hour.purposes.find((item) => item.purpose === 'work')?.durationSeconds ?? 0 }))),
     categories: summarizeCategories(currentSessions),
     purposes: summarizePurposes(currentSessions),
     devices: summarizeDevices(currentSessions),
-    engagement: summarizeEngagement(observations, start, end),
+    engagement: summarizeEngagement(eligibleObservations, start, end),
     signals,
     insights,
   };
 }
 
 function summarizeHours(sessions: AuditSession[]) {
+  const buckets: AuditSession[][] = Array.from({ length: 24 }, () => []);
+  for (const session of sessions) {
+    let cursor = Date.parse(session.startedAt);
+    const end = Date.parse(session.endedAt);
+    while (cursor < end) {
+      const boundary = new Date(cursor);
+      boundary.setMinutes(60, 0, 0);
+      // During a DST fold setMinutes can resolve to an earlier occurrence.
+      const next = Math.min(end, boundary.getTime() > cursor ? boundary.getTime() : cursor + 3_600_000);
+      const fragment = clipDigitalSession(session as ReturnType<typeof normalizeDigitalSessions>[number], cursor, next);
+      if (fragment) buckets[new Date(cursor).getHours()].push(fragment);
+      cursor = next;
+    }
+  }
   return Array.from({ length: 24 }, (_, hour) => {
-    const hourSessions = sessions.filter((session) => new Date(session.startedAt).getHours() === hour);
+    const hourSessions = buckets[hour];
     return {
       hour,
       totalSeconds: hourSessions.reduce((total, session) => total + session.durationSeconds, 0),
@@ -99,15 +118,15 @@ function summarizeHours(sessions: AuditSession[]) {
 }
 
 function normalizeSessions(observations: RawObservation[], devices: DeviceRecord[], rules: DigitalActivityRule[]): AuditSession[] {
-  return normalizeDigitalSessions(observations, devices, rules);
+  return normalizeDigitalSessions(observations, devices, rules).flatMap(splitDigitalSessionByDay);
 }
 
 function sessionsWithin(sessions: AuditSession[], start: Date, end: Date) {
   const startTime = start.getTime();
   const endTime = end.getTime();
-  return sessions.filter((session) => {
-    const time = Date.parse(session.startedAt);
-    return time >= startTime && time <= endTime;
+  return sessions.flatMap((session) => {
+    const clipped = clipDigitalSession(session as ReturnType<typeof normalizeDigitalSessions>[number], startTime, endTime);
+    return clipped ? [clipped] : [];
   });
 }
 
@@ -152,6 +171,8 @@ function summarizeDays(sessions: AuditSession[], start: Date, count: number): Di
       dayId,
       observed: daySessions.length > 0,
       totalSeconds: daySessions.reduce((total, session) => total + session.durationSeconds, 0),
+      interactiveSeconds: daySessions.reduce((total, session) => total + session.interactiveSeconds, 0),
+      passiveSeconds: daySessions.reduce((total, session) => total + session.passiveSeconds, 0),
       categories: summarizeCategories(daySessions),
       purposes: summarizePurposes(daySessions),
     };
@@ -186,14 +207,19 @@ function summarizeEngagement(observations: RawObservation[], start: Date, end: D
     if (!['desktop_foreground', 'app_foreground'].includes(observation.kind)) continue;
     const started = Date.parse(observation.startedAt);
     const ended = Date.parse(observation.endedAt ?? observation.capturedAt);
-    if (!Number.isFinite(started) || !Number.isFinite(ended) || started < start.getTime() || started > end.getTime() || ended <= started) continue;
-    const duration = Math.round((ended - started) / 1000);
+    if (!Number.isFinite(started) || !Number.isFinite(ended) || ended <= started) continue;
+    if (isUnverifiedOvernightForeground(observation, started, ended)) continue;
+    const overlap = Math.max(0, Math.min(ended, end.getTime()) - Math.max(started, start.getTime()));
+    if (!overlap) continue;
+    const originalDuration = (ended - started) / 1000;
+    const duration = overlap / 1000;
+    const ratio = duration / originalDuration;
     const state = String(observation.payload.activityState ?? 'active');
-    if (state === 'idle') totals.awaySeconds += numericPayloadSeconds(observation.payload.awaySeconds, duration) || duration;
-    else if (state === 'locked') totals.lockedSeconds += numericPayloadSeconds(observation.payload.lockedSeconds, duration) || duration;
+    if (state === 'idle') totals.awaySeconds += (numericPayloadSeconds(observation.payload.awaySeconds, originalDuration) * ratio) || duration;
+    else if (state === 'locked') totals.lockedSeconds += (numericPayloadSeconds(observation.payload.lockedSeconds, originalDuration) * ratio) || duration;
     else {
-      const interactive = numericPayloadSeconds(observation.payload.interactiveSeconds, duration);
-      const passive = numericPayloadSeconds(observation.payload.passiveSeconds, duration - interactive);
+      const interactive = numericPayloadSeconds(observation.payload.interactiveSeconds, originalDuration) * ratio;
+      const passive = numericPayloadSeconds(observation.payload.passiveSeconds, originalDuration - interactive / ratio) * ratio;
       totals.interactiveSeconds += interactive;
       totals.passiveSeconds += passive;
       totals.unclassifiedSeconds += Math.max(0, duration - interactive - passive);

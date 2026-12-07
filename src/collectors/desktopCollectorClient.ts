@@ -10,7 +10,9 @@ interface DesktopCompanionHealth {
   startedAt: string;
   samplingIntervalMs: number;
   completedObservationCount: number;
-  currentSession: { state: string; application: string | null } | null;
+  samplerRunning?: boolean;
+  currentSession: { state: string; application: string | null; lastSampleAt?: string } | null;
+  storage?: { lastError?: string | null; damagedRecordCount?: number };
   device: DeviceRecord;
   collector: CollectorRecord;
   privacy: {
@@ -29,6 +31,9 @@ interface HuaweiHealthStatus {
   routeScopeRequested: boolean;
   tokenStorage: string;
   detail: string;
+  connectionState?: 'setup_required' | 'authorization_required' | 'connected';
+  lastSuccessfulSyncAt?: string | null;
+  lastError?: string | null;
 }
 
 export interface BrowserIntegrationStatus {
@@ -41,9 +46,16 @@ export interface BrowserIntegrationStatus {
 }
 
 export async function inspectDesktopCollectionControl() {
-  if (!globalThis.atiraDesktop) return { available: false, paused: false, running: false };
-  const status = await globalThis.atiraDesktop.collector.status();
-  return { available: true, ...status };
+  if (!globalThis.atiraDesktop) return { available: false, paused: false, running: false, launchAtLogin: false };
+  try {
+    const status = await globalThis.atiraDesktop.collector.status();
+    return { available: true, ...status };
+  } catch { return { available: false, paused: false, running: false, launchAtLogin: false }; }
+}
+
+export async function setDesktopLaunchAtLogin(enabled: boolean) {
+  if (!globalThis.atiraDesktop) throw new Error('Windows startup controls are available in the installed Windows app.');
+  return globalThis.atiraDesktop.collector.setLaunchAtLogin(enabled);
 }
 
 export async function setDesktopCollectionPaused(paused: boolean) {
@@ -93,14 +105,21 @@ export async function inspectDesktopCollector(): Promise<CollectorStatus> {
     }
     const health = await fetchJson<DesktopCompanionHealth>('/health');
     const current = health.currentSession?.application ?? health.currentSession?.state ?? 'waiting for first sample';
+    const sampledAt = health.currentSession?.lastSampleAt;
+    const staleAfterMs = Math.max(30_000, health.samplingIntervalMs * 4);
+    const sampleAge = Date.now() - Date.parse(sampledAt ?? '');
+    const fresh = Number.isFinite(sampleAge) && sampleAge >= -5000 && sampleAge <= staleAfterMs;
+    const recording = health.running && health.samplerRunning !== false && fresh && !health.storage?.lastError;
     return {
       source: 'desktop',
       state: 'available_limited',
-      detail: `${health.device.label} is running locally. Current state: ${current}. Window titles are ${health.privacy.windowTitles ? 'enabled' : 'off'}.`,
-      operationalState: health.running ? 'collecting' : 'offline',
+      detail: health.storage?.lastError ? 'The collector could not save recent activity. Check available disk space and restart it.' : recording
+        ? `${health.device.label} is sampling locally. Current state: ${current}. Window titles are ${health.privacy.windowTitles ? 'enabled' : 'off'}.`
+        : 'The companion is reachable, but its sampler has not supplied a recent heartbeat. Saved history is still available.',
+      operationalState: recording ? 'collecting' : 'unknown',
       expectedHeartbeatSeconds: Math.max(30, Math.ceil(health.samplingIntervalMs / 1_000) * 4),
       backfillState: 'complete',
-      updatedAt: new Date().toISOString(),
+      updatedAt: sampledAt ?? health.startedAt,
     };
   } catch {
     return {
@@ -116,41 +135,71 @@ export async function inspectDesktopCollector(): Promise<CollectorStatus> {
 }
 
 export async function syncDesktopObservations(repository: TimelineRepository): Promise<CollectorStatus> {
-  let payload: { device: unknown; collector: unknown; observations: unknown[] };
+  let payload: { device: unknown; collector: unknown; observations: unknown[]; nextCursor?: number | null; total?: number };
+  // A peer's recent history must never advance this collector's watermark.
+  const identity = await fetchJson<DesktopCompanionHealth>('/health');
+  if (!isDeviceRecord(identity.device) || !isCollectorRecord(identity.collector) || identity.collector.deviceId !== identity.device.id) throw new Error('Desktop companion returned an invalid device identity.');
+  const storedDesktopObservations = await repository.listObservations({ source: 'desktop', deviceId: identity.device.id });
+  const latestCapturedAt = storedDesktopObservations.reduce<string | null>((latest, item) => !latest || item.capturedAt > latest ? item.capturedAt : latest, null);
+  const afterCapturedAt = latestCapturedAt ? new Date(Date.parse(latestCapturedAt) - 5 * 60_000).toISOString() : null;
+  const observationsFromCompanion: unknown[] = [];
+  let cursor: number | null = 0;
   try {
-    payload = await fetchJson<{ device: unknown; collector: unknown; observations: unknown[] }>('/observations');
+    payload = await fetchJson<{ device: unknown; collector: unknown; observations: unknown[]; nextCursor?: number | null; total?: number }>(observationPagePath(cursor, afterCapturedAt));
+    if (!isDeviceRecord(payload.device) || !isCollectorRecord(payload.collector) || payload.device.id !== identity.device.id || payload.collector.id !== identity.collector.id) throw new Error('Desktop identity changed during import.');
+    observationsFromCompanion.push(...payload.observations);
+    cursor = payload.nextCursor ?? null;
+    let pageCount = 1;
+    while (cursor != null) {
+      if (pageCount >= 100) throw new Error('Desktop companion history exceeded the safe import page limit.');
+      const page = await fetchJson<{ device: unknown; collector: unknown; observations: unknown[]; nextCursor?: number | null }>(observationPagePath(cursor, afterCapturedAt));
+      if (!isDeviceRecord(page.device) || !isCollectorRecord(page.collector) || page.device.id !== identity.device.id || page.collector.id !== identity.collector.id) throw new Error('Desktop identity changed during pagination.');
+      observationsFromCompanion.push(...page.observations);
+      cursor = page.nextCursor ?? null;
+      pageCount += 1;
+    }
   } catch (cause) {
     throw new Error('Desktop companion is not reachable. Start it in PowerShell with: npm run desktop:collector', { cause });
   }
   if (!isDeviceRecord(payload.device) || !isCollectorRecord(payload.collector) || payload.collector.deviceId !== payload.device.id) {
     throw new Error('Desktop companion returned an invalid device identity.');
   }
-  const device = payload.device;
+  const incomingDevice = payload.device;
+  const savedDevice = (await repository.listDevices()).find((item) => item.id === incomingDevice.id);
+  const device = { ...incomingDevice, label: savedDevice?.label ?? incomingDevice.label, role: savedDevice?.role ?? incomingDevice.role };
   const collector = payload.collector;
   await repository.upsertDevice(device);
   await repository.upsertCollector(collector);
   await repository.reconcileLegacyDesktopIdentity(device, collector);
-  const observations = payload.observations
+  const observations = observationsFromCompanion
     .filter(isDesktopObservation)
     .map((observation) => ({ ...observation, deviceId: device.id, collectorId: collector.id }));
   const before = await repository.getDiagnostics();
   await repository.appendObservations(observations);
   const after = await repository.getDiagnostics();
   const added = Math.max(0, after.observationCount - before.observationCount);
-  const lastObservedAt = observations.at(-1)?.endedAt ?? observations.at(-1)?.startedAt;
+  const lastObservedAt = [...storedDesktopObservations, ...observations].reduce<string | undefined>((latest, item) => {
+    const time = item.endedAt ?? item.startedAt;
+    return !latest || time > latest ? time : latest;
+  }, undefined);
+  const liveStatus = await inspectDesktopCollector();
   const status: CollectorStatus = {
+    ...liveStatus,
     source: 'desktop',
     state: 'available_full',
-    detail: `Synced ${added} new desktop session${added === 1 ? '' : 's'} from ${device.label}.`,
+    detail: `${liveStatus.detail} Imported ${added} new session${added === 1 ? '' : 's'}.`,
     lastObservedAt,
     lastSyncedAt: new Date().toISOString(),
-    operationalState: 'collecting',
-    expectedHeartbeatSeconds: 120,
     backfillState: 'complete',
-    updatedAt: new Date().toISOString(),
   };
   await repository.upsertCollectorStatus(status);
   return status;
+}
+
+function observationPagePath(cursor: number, after: string | null) {
+  const search = new URLSearchParams({ cursor: String(cursor), limit: '1000' });
+  if (after) search.set('after', after);
+  return `/observations?${search.toString()}`;
 }
 
 export async function inspectHuaweiHealthConnector(): Promise<CollectorStatus> {
@@ -218,7 +267,14 @@ export async function syncHuaweiHealthObservations(repository: TimelineRepositor
   return status;
 }
 
+export async function disconnectHuaweiHealthConnector(): Promise<CollectorStatus> {
+  if (!globalThis.atiraDesktop) throw new Error('HUAWEI Health disconnection is available in the installed Windows app.');
+  await globalThis.atiraDesktop.collector.disconnectHuaweiHealth();
+  return inspectHuaweiHealthConnector();
+}
+
 async function fetchJson<T>(path: string): Promise<T> {
+  if (globalThis.atiraDesktop?.collector.request) return await globalThis.atiraDesktop.collector.request(path) as T;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

@@ -1,4 +1,7 @@
 import { DayRecord, DeviceClass, DevicePlatform, DigitalActivityRule, EvidenceSource, TimelineEvent } from '../domain/types';
+import type { PatternRecord } from '../analytics/behaviorPatterns';
+import type { PairedDeviceImport } from './deviceSync';
+import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
 
 export type ObservationKind =
   | 'location_sample'
@@ -72,6 +75,8 @@ export interface DeviceRecord {
   deviceClass: DeviceClass;
   platform: DevicePlatform;
   label: string;
+  /** User-declared context, never proof that an observed activity is work. */
+  role?: 'unknown' | 'work' | 'personal' | 'mixed';
   createdAt: string;
   updatedAt: string;
 }
@@ -129,9 +134,12 @@ export interface RepositoryDiagnostics {
 }
 
 export interface TimelineRepository {
+  mergePairedDeviceSnapshot?(incoming: PairedDeviceImport, options?: { restoreRemovedDevice: boolean }): Promise<{ imported: number; deleted: number; replay: boolean }>;
+  removePairedDevice?(deviceId: string): Promise<void>;
   initialize(seedDays: DayRecord[]): Promise<void>;
   listDays(): Promise<DayRecord[]>;
-  upsertDay(day: DayRecord): Promise<void>;
+  upsertDay(day: DayRecord, options?: { requiredDesktopObservationIds: string[] }): Promise<void>;
+  upsertDays?(days: DayRecord[], options?: { requiredDesktopObservationIds: string[] }): Promise<void>;
   saveEvent(dayId: string, event: TimelineEvent, correction: EventCorrection): Promise<void>;
   appendObservations(observations: RawObservation[]): Promise<void>;
   listObservations(query?: ObservationQuery): Promise<RawObservation[]>;
@@ -148,10 +156,14 @@ export interface TimelineRepository {
   listLocationSegments(dayId?: string): Promise<LocationSegmentRecord[]>;
   listCollectorStatuses(): Promise<CollectorStatus[]>;
   upsertCollectorStatus(status: CollectorStatus): Promise<void>;
+  listPatternRecords(): Promise<PatternRecord[]>;
+  replacePatternRecords(records: PatternRecord[]): Promise<void>;
+  setPatternFeedback(id: string, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
+  setExplanationFeedback(patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
   getDiagnostics(): Promise<RepositoryDiagnostics>;
 }
 
-export const DATABASE_SCHEMA_VERSION = 7;
+export const DATABASE_SCHEMA_VERSION = 9;
 
 export const initialCollectorStatuses: CollectorStatus[] = [
   {

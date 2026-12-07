@@ -1,14 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { DesktopUsagePanel } from '../components/DesktopUsagePanel';
 import { TimelineEventCard } from '../components/TimelineEventCard';
-import { LocationSegmentRecord, ObservationOrigin } from '../data/contracts';
-import { DayPlace, DayRecord, DesktopUsageSummary, DigitalActivityCategory, TimelineEvent } from '../domain/types';
+import { DeviceRecord, LocationSegmentRecord, ObservationOrigin, RawObservation } from '../data/contracts';
+import { DigitalActivityRule } from '../domain/types';
+import { DayReadoutPanel } from '../components/DayReadoutPanel';
+import { buildDayReadout } from '../analytics/dayReadout';
+import { buildPeriodReadout } from '../analytics/periodReadout';
+import { selectableDigitalDevices } from '../analytics/patternReadout';
+import { PeriodTimelineView } from '../components/PeriodTimelineView';
+import type { PurposeRuleInput } from '../data/activityContext';
+import { DayPlace, DayRecord, DesktopUsageSummary, TimelineEvent } from '../domain/types';
 import { KnownPlaceClusteringResult } from '../reconstruction/knownPlaceEngine';
 import { projectLocationSegments, projectedPath } from '../reconstruction/locationMapProjection';
 import { groupApplicationsForDisplay } from '../reconstruction/digitalActivityPresentation';
-import { colours, radius, shadow } from '../theme';
+import { colours, radius, shadow, createAppStyles } from '../theme';
+import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
+import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
 
 type PeriodScale = 'day' | 'week' | 'month';
 
@@ -17,6 +26,11 @@ const placeColour: Record<DayPlace['kind'], string> = {
 };
 
 interface Props {
+  observations?: RawObservation[];
+  devices?: DeviceRecord[];
+  rules?: DigitalActivityRule[];
+  onSavePurpose?: (rule: PurposeRuleInput) => Promise<void>;
+  desktopRecording?: DesktopRecordingStatus;
   days: DayRecord[];
   selectedDay: DayRecord;
   locationSegments: LocationSegmentRecord[];
@@ -60,7 +74,7 @@ function RouteMap({ day, segments, knownPlaceClustering }: { day: DayRecord; seg
     return (
       <View style={styles.noLocationCard}>
         <View style={styles.noLocationIcon}><Text style={styles.noLocationIconText}>D</Text></View>
-        <Text style={styles.noLocationEyebrow}>{desktopOnly ? 'DESKTOP DAY IS LIVE' : 'SOURCE NOT CONNECTED'}</Text>
+        <Text style={styles.noLocationEyebrow}>{desktopOnly ? 'RECORDED DESKTOP EVIDENCE' : 'SOURCE NOT CONNECTED'}</Text>
         <Text style={styles.noLocationTitle}>Location isn’t connected here.</Text>
         <Text style={styles.noLocationBody}>{desktopOnly ? 'ATIRA can still reconstruct computer activity while the phone’s place and movement layers remain absent.' : 'This day has no location evidence. ATIRA will not draw a route or report zero travel without a connected phone collector.'}</Text>
       </View>
@@ -111,8 +125,9 @@ function RouteMap({ day, segments, knownPlaceClustering }: { day: DayRecord; seg
   );
 }
 
-function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: DayRecord; segments: LocationSegmentRecord[]; knownPlaceClustering: KnownPlaceClusteringResult; onOpenEvent: (event: TimelineEvent) => void }) {
-  const desktopUsages = day.desktopUsages ?? [];
+function DayView({ day, segments, knownPlaceClustering, onOpenEvent, rules, onSavePurpose, readout }: { day: DayRecord; segments: LocationSegmentRecord[]; knownPlaceClustering: KnownPlaceClusteringResult; onOpenEvent: (event: TimelineEvent) => void; rules: DigitalActivityRule[]; onSavePurpose?: (rule: PurposeRuleInput) => Promise<void>; readout: ReturnType<typeof buildDayReadout> }) {
+  const hasSourceReadout = readout.devices.length > 0 || readout.legacyExcluded > 0;
+  const desktopUsages = hasSourceReadout ? readout.devices.map((d) => d.usage) : day.desktopUsages ?? [];
   const applicationCount = desktopUsages.reduce(
     (total, usage) => total + groupApplicationsForDisplay(usage.applications).length,
     0,
@@ -120,6 +135,7 @@ function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: Da
   const meaningfulEvents = day.events.filter((event) => !event.evidence.some((item) => item.source === 'desktop'));
   const confirmed = meaningfulEvents.filter((event) => ['confirmed', 'corrected'].includes(event.state)).length;
   const desktopOnly = isDesktopOnlyDay(day);
+  const hasEvidence = day.events.length > 0 || day.places.length > 0 || segments.length > 0 || desktopUsages.some((usage) => usage.totalSeconds > 0);
   const assignmentBySegment = new Map(knownPlaceClustering.assignments.map((assignment) => [assignment.segmentId, assignment.placeId]));
   const placeById = new Map(knownPlaceClustering.places.map((place) => [place.id, place]));
   const reconstructedPlaces = [...new Set(segments
@@ -130,7 +146,7 @@ function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: Da
     .filter((place): place is NonNullable<typeof place> => place != null);
   return (
     <>
-      <RouteMap day={day} segments={segments} knownPlaceClustering={knownPlaceClustering} />
+      {(segments.length > 0 || day.places.length > 0) && <RouteMap day={day} segments={segments} knownPlaceClustering={knownPlaceClustering} />}
       {day.places.length > 0 || reconstructedPlaces.length > 0 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.placeChips}>
         {reconstructedPlaces.length > 0 ? reconstructedPlaces.map((place) => (
           <View key={place.id} style={styles.placeChip}>
@@ -145,10 +161,10 @@ function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: Da
         ))}
       </ScrollView> : null}
 
-      {desktopOnly ? (
+      {desktopOnly && !hasSourceReadout ? (
         <View style={styles.desktopReconstructionStrip}>
-          <Text style={styles.desktopReconstructionKicker}>REAL DESKTOP LAYER</Text>
-          <Text style={styles.reconstructionText}>{applicationCount} intentional application{applicationCount === 1 ? '' : 's'} across {desktopUsages.length} device{desktopUsages.length === 1 ? '' : 's'} · refreshes automatically while the companion runs</Text>
+          <Text style={styles.desktopReconstructionKicker}>DESKTOP ACTIVITY</Text>
+          <Text style={styles.reconstructionText}>{applicationCount} recorded application{applicationCount === 1 ? '' : 's'} across {desktopUsages.length} device{desktopUsages.length === 1 ? '' : 's'} · evidence for this selected day, not a live-status indicator</Text>
         </View>
       ) : null}
 
@@ -161,15 +177,20 @@ function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: Da
 
       {segments.length > 0 ? <LocationSegmentTimeline segments={segments} knownPlaceClustering={knownPlaceClustering} /> : null}
 
-      <View style={styles.daySummary}>
-        <View style={styles.coverageBlock}><Text style={styles.coverageValue}>{day.coverage}%</Text><Text style={styles.coverageLabel}>{desktopOnly ? 'desktop coverage' : 'understood'}</Text></View>
+      {!hasEvidence && <View style={styles.noLocationCard}>
+        <Text style={styles.noLocationEyebrow}>NO ACTIVITY TO SHOW</Text>
+        <Text style={styles.noLocationTitle}>No activity reconstructed for this day yet.</Text>
+        <Text style={styles.noLocationBody}>This does not mean nothing happened. Check the recording status above, or choose a past date to explore saved history.</Text>
+      </View>}
+      {hasEvidence && !desktopOnly && <View style={styles.daySummary}>
+        <View style={styles.coverageBlock}><Text style={styles.coverageValue}>{day.understood}</Text><Text style={styles.coverageLabel}>explained activity</Text></View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryStat}><Text style={styles.summaryValue}>{day.work}</Text><Text style={styles.summaryLabel}>Work</Text></View>
         <View style={styles.summaryStat}><Text style={styles.summaryValue}>{day.movement}</Text><Text style={styles.summaryLabel}>Movement</Text></View>
         <View style={styles.summaryStat}><Text style={styles.summaryValue}>{day.learning}</Text><Text style={styles.summaryLabel}>Learning</Text></View>
-      </View>
+      </View>}
 
-      {desktopUsages.some((usage) => usage.totalSeconds > 0) ? <DeviceUsageSection usages={desktopUsages} /> : null}
+      {desktopUsages.some((usage) => usage.totalSeconds > 0) ? <DeviceUsageSection usages={desktopUsages} rules={rules} onSavePurpose={onSavePurpose} /> : null}
 
       {meaningfulEvents.length > 0 ? (
         <>
@@ -184,7 +205,7 @@ function DayView({ day, segments, knownPlaceClustering, onOpenEvent }: { day: Da
   );
 }
 
-function DeviceUsageSection({ usages }: { usages: DesktopUsageSummary[] }) {
+function DeviceUsageSection({ usages, rules, onSavePurpose }: { usages: DesktopUsageSummary[]; rules: DigitalActivityRule[]; onSavePurpose?: (rule: PurposeRuleInput) => Promise<void> }) {
   const [selectedDeviceId, setSelectedDeviceId] = useState(usages[0]?.deviceId ?? '');
   const selected = usages.find((usage) => usage.deviceId === selectedDeviceId) ?? usages[0];
   if (!selected) return null;
@@ -208,7 +229,7 @@ function DeviceUsageSection({ usages }: { usages: DesktopUsageSummary[] }) {
           })}
         </ScrollView>
       ) : null}
-      <DesktopUsagePanel usage={selected} />
+      <DesktopUsagePanel usage={selected} rules={rules} onSavePurpose={onSavePurpose} />
     </View>
   );
 }
@@ -247,105 +268,28 @@ function LocationSegmentTimeline({ segments, knownPlaceClustering }: { segments:
   );
 }
 
-function WeekView({ days, selectedDay, onSelectDay, onSwitchToDay }: { days: DayRecord[]; selectedDay: DayRecord; onSelectDay: (id: string) => void; onSwitchToDay: () => void }) {
-  const selectedDate = parseDayId(selectedDay.id);
-  const slots = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(selectedDate);
-    date.setDate(date.getDate() - (6 - index));
-    const id = localDateId(date);
-    return { id, date, day: days.find((item) => item.id === id) };
-  });
-  const observed = slots.filter((slot) => desktopSeconds(slot.day) > 0);
-  const totalSeconds = observed.reduce((total, slot) => total + desktopSeconds(slot.day), 0);
-  const totals = aggregateCategories(observed.flatMap((slot) => slot.day?.desktopUsages ?? []));
-  return (
-    <>
-      <View style={styles.weekHero}>
-        <Text style={styles.heroEyebrow}>{formatDateRange(slots[0].date, slots[6].date).toUpperCase()}</Text>
-        <Text style={styles.heroTitle}>{observed.length === 0 ? 'Waiting for this week to become visible.' : 'A factual week in progress.'}</Text>
-        <Text style={styles.heroBody}>{observed.length} of 7 days contain desktop evidence · {formatSeconds(totalSeconds)} observed. Missing days are not treated as zero.</Text>
-        <View style={styles.weekBars}>
-          {slots.map((slot) => (
-            <Pressable key={slot.id} disabled={!slot.day} onPress={() => { if (slot.day) onSelectDay(slot.day.id); onSwitchToDay(); }} style={styles.weekBarColumn}>
-              <View style={styles.weekBarTrack}><View style={[styles.weekBarFill, desktopSeconds(slot.day) === 0 && { backgroundColor: '#CBC5BB' }, { height: `${desktopSeconds(slot.day) > 0 ? Math.max(7, slot.day?.coverage ?? 0) : 2}%` }]} /></View>
-              <Text style={styles.weekBarDay}>{slot.date.toLocaleDateString([], { weekday: 'short' })[0]}</Text>
-              <Text style={styles.weekBarNumber}>{slot.date.getDate()}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
 
-      <Text style={styles.sectionTitleStandalone}>Observed digital composition</Text>
-      <View style={styles.compositionCard}>
-        {totals.length > 0 && <View style={styles.stackedBar}>{totals.map((item) => <View key={item.category} style={{ flex: item.durationSeconds, backgroundColor: categoryColour[item.category] }} />)}</View>}
-        {totals.length === 0 ? <Text style={styles.heroBody}>No complete desktop sessions in this period.</Text> : totals.map((item) => (
-          <View key={item.category} style={styles.compositionRow}>
-            <View style={[styles.compositionDot, { backgroundColor: categoryColour[item.category] }]} />
-            <Text style={styles.compositionLabel}>{labelCategory(item.category)}</Text>
-            <Text style={styles.compositionValue}>{formatSeconds(item.durationSeconds)}</Text>
-          </View>
-        ))}
-      </View>
-
-      <Text style={styles.sectionTitleStandalone}>Interpretation</Text>
-      <View style={styles.signalCard}><Text style={styles.signalIcon}>·</Text><View style={styles.signalCopy}><Text style={styles.signalTitle}>Facts only for now</Text><Text style={styles.signalBody}>Use Patterns to compare sufficiently covered periods. The timeline will not manufacture a weekly story from one source and a short history.</Text></View></View>
-    </>
-  );
-}
-
-function MonthView({ days, selectedDay }: { days: DayRecord[]; selectedDay: DayRecord }) {
-  const selectedDate = parseDayId(selectedDay.id);
-  const year = selectedDate.getFullYear();
-  const month = selectedDate.getMonth();
-  const dayCount = new Date(year, month + 1, 0).getDate();
-  const monthDays = days.filter((day) => { const date = parseDayId(day.id); return date.getFullYear() === year && date.getMonth() === month; });
-  const maximum = Math.max(...monthDays.map((day) => desktopSeconds(day)), 1);
-  const cells = Array.from({ length: dayCount }, (_, index) => {
-    const dayNumber = index + 1;
-    const record = monthDays.find((day) => Number(day.dayNumber) === dayNumber);
-    return { day: dayNumber, observed: desktopSeconds(record) > 0, intensity: desktopSeconds(record) / maximum };
-  });
-  const spacerCount = (new Date(year, month, 1).getDay() + 6) % 7;
-  const totalSeconds = monthDays.reduce((total, day) => total + desktopSeconds(day), 0);
-  const observedCount = monthDays.filter((day) => desktopSeconds(day) > 0).length;
-  return (
-    <>
-      <View style={styles.monthHero}>
-        <Text style={styles.heroEyebrowDark}>{selectedDate.toLocaleDateString([], { month: 'long', year: 'numeric' }).toUpperCase()}</Text>
-        <Text style={styles.monthTitle}>{observedCount > 0 ? 'A month becoming visible.' : 'This month has no digital evidence yet.'}</Text>
-        <Text style={styles.monthBody}>{observedCount} observed days · missing evidence is not inactivity</Text>
-        <View style={styles.monthStats}><View><Text style={styles.monthStatValue}>{formatSeconds(totalSeconds)}</Text><Text style={styles.monthStatLabel}>observed desktop</Text></View><View><Text style={styles.monthStatValue}>{observedCount}</Text><Text style={styles.monthStatLabel}>observed days</Text></View><View><Text style={styles.monthStatValue}>0</Text><Text style={styles.monthStatLabel}>forced stories</Text></View></View>
-      </View>
-
-      <Text style={styles.sectionTitleStandalone}>Daily desktop coverage</Text>
-      <View style={styles.calendarCard}>
-        <View style={styles.calendarLabels}>{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((label, index) => <Text key={`${label}-${index}`} style={styles.calendarLabel}>{label}</Text>)}</View>
-        <View style={styles.calendarGrid}>
-          {Array.from({ length: spacerCount }, (_, index) => <View key={`spacer-${index}`} style={styles.calendarSpacer} />)}
-          {cells.map((cell) => <View key={cell.day} style={[styles.calendarCell, { backgroundColor: cell.observed ? `rgba(23,107,91,${Math.max(0.18, cell.intensity)})` : '#E8E3DA' }]}><Text style={[styles.calendarNumber, cell.intensity > 0.6 && styles.calendarNumberLight]}>{cell.day}</Text></View>)}
-        </View>
-        <Text style={styles.calendarNote}>Colour reflects observed desktop duration only. Grey means missing evidence, not inactivity or a poor day.</Text>
-      </View>
-
-      <Text style={styles.sectionTitleStandalone}>The month’s story</Text>
-      <View style={styles.monthStory}><Text style={styles.monthStoryKicker}>LEARNING STATE</Text><Text style={styles.monthStoryTitle}>No story is being forced onto the data.</Text><Text style={styles.monthStoryBody}>Patterns promotes a statement only after comparable coverage or repeated longitudinal evidence meets the maturity rules.</Text></View>
-    </>
-  );
-}
-
-export function TimelineScreen({ days, selectedDay, locationSegments = [], knownPlaceClustering = emptyKnownPlaceClustering, onSelectDay, onOpenEvent }: Props) {
+export function TimelineScreen({ days, selectedDay, locationSegments = [], knownPlaceClustering = emptyKnownPlaceClustering, onSelectDay, onOpenEvent, desktopRecording, observations = [], devices = [], rules = [], onSavePurpose }: Props) {
+  const readout = useMemo(() => buildDayReadout(observations, devices, rules, selectedDay.id), [observations, devices, rules, selectedDay.id]);
   const [period, setPeriod] = useState<PeriodScale>('day');
+  const [periodAnchor, setPeriodAnchor] = useState<string | null>(null);
+  const [periodDevice, setPeriodDevice] = useState<string | null>(null);
+  const periodReadout = useMemo(() => period === 'day' ? null : buildPeriodReadout(observations, devices, rules, period, periodAnchor ?? selectedDay.id, new Date(), periodDevice), [observations, devices, rules, period, periodAnchor, selectedDay.id, periodDevice]);
+  const periodDevices = useMemo(() => selectableDigitalDevices(observations, devices), [observations, devices]);
+  const datesRef = useRef<ScrollView>(null);
   const selectedSegments = locationSegments.filter((segment) => segment.dayId === selectedDay.id);
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
       <View style={styles.headerRow}>
-        <View><Text style={styles.eyebrow}>YOUR TIMELINE</Text><Text style={styles.title}>{period === 'day' ? `${relativeLabelForDay(selectedDay)}.` : period === 'week' ? 'This week.' : 'This month.'}</Text></View>
-        <View style={styles.avatar}><Text style={styles.avatarText}>A</Text></View>
+        <View><Text style={styles.eyebrow}>THE SHAPE OF YOUR TIME</Text><Text style={styles.title}>{period === 'day' ? `${relativeLabelForDay(selectedDay)}` : period === 'week' ? 'Your week.' : 'Your month.'}</Text></View>
+        <View style={styles.avatar}><Text style={styles.avatarText}>◷</Text></View>
       </View>
-      <PeriodPicker value={period} onChange={setPeriod} />
+      <Text style={{ color: colours.inkSoft, fontSize: 14, lineHeight: 22, marginBottom: 22 }}>Your time, brought into perspective.</Text>
+      {desktopRecording && !desktopRecording.healthy && <DesktopRecordingNotice recording={desktopRecording} compact />}
+      <PeriodPicker value={period} onChange={(value) => { setPeriod(value); setPeriodAnchor(null); }} />
 
       {period === 'day' ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dateStrip}>
+        <ScrollView ref={datesRef} onContentSizeChange={() => datesRef.current?.scrollToEnd({ animated: false })} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dateStrip}>
           {days.map((day) => {
             const selected = day.id === selectedDay.id;
             return (
@@ -365,9 +309,8 @@ export function TimelineScreen({ days, selectedDay, locationSegments = [], known
         </ScrollView>
       ) : null}
 
-      {period === 'day' ? <DayView day={selectedDay} segments={selectedSegments} knownPlaceClustering={knownPlaceClustering} onOpenEvent={onOpenEvent} /> : null}
-      {period === 'week' ? <WeekView days={days} selectedDay={selectedDay} onSelectDay={onSelectDay} onSwitchToDay={() => setPeriod('day')} /> : null}
-      {period === 'month' ? <MonthView days={days} selectedDay={selectedDay} /> : null}
+      {period === 'day' ? <><DayReadoutPanel key={selectedDay.id} readout={readout} rules={rules} onSavePurpose={onSavePurpose} /><DayView day={selectedDay} segments={selectedSegments} knownPlaceClustering={knownPlaceClustering} onOpenEvent={onOpenEvent} rules={rules} onSavePurpose={onSavePurpose} readout={readout} /></> : null}
+      {periodReadout && <PeriodTimelineView key={`${period}:${periodDevice ?? 'all'}`} readout={periodReadout} devices={periodDevices} selectedDeviceId={periodDevice} onDevice={setPeriodDevice} onAnchor={setPeriodAnchor} onLatest={() => setPeriodAnchor(localDateId(new Date()))} onDay={(id) => { onSelectDay(id); setPeriod('day'); setPeriodAnchor(null); }} />}
     </ScrollView>
   );
 }
@@ -395,49 +338,11 @@ function relativeLabelForDay(day: DayRecord) {
   return selected.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-const categoryColour: Record<DigitalActivityCategory, string> = {
-  creation: colours.moss,
-  communication: colours.coral,
-  learning: '#596FA5',
-  entertainment: '#8A641E',
-  browser: colours.blue,
-  ai_assistance: '#6B6789',
-  other: colours.inkSoft,
-};
-
-function desktopSeconds(day?: DayRecord) {
-  return day?.desktopUsages?.reduce((total, usage) => total + usage.totalSeconds, 0) ?? 0;
-}
-
-function aggregateCategories(usages: DesktopUsageSummary[]) {
-  const totals = new Map<DigitalActivityCategory, number>();
-  for (const usage of usages) for (const application of usage.applications) totals.set(application.category, (totals.get(application.category) ?? 0) + application.durationSeconds);
-  return [...totals.entries()].map(([category, durationSeconds]) => ({ category, durationSeconds })).sort((a, b) => b.durationSeconds - a.durationSeconds);
-}
-
-function parseDayId(dayId: string) {
-  const [year, month, day] = dayId.split('-').map(Number);
-  return new Date(year, month - 1, day, 12);
-}
 
 function localDateId(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function formatDateRange(start: Date, end: Date) {
-  return `${start.toLocaleDateString([], { day: 'numeric', month: 'short' })}–${end.toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
-}
-
-function formatSeconds(seconds: number) {
-  if (seconds <= 0) return '0m';
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.round((seconds % 3600) / 60);
-  return hours > 0 ? `${hours}h ${minutes}m` : `${Math.max(1, minutes)}m`;
-}
-
-function labelCategory(category: DigitalActivityCategory) {
-  return category.replace('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
-}
 
 function formatDistance(distanceMetres: number) {
   return distanceMetres >= 1000 ? `${(distanceMetres / 1000).toFixed(1)} km` : `${Math.round(distanceMetres)} m`;
@@ -462,125 +367,83 @@ function travelModeLabel(mode: LocationSegmentRecord['mode']) {
   return 'Unclassified';
 }
 
-const styles = StyleSheet.create({
-  content: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 112 },
+const styles = createAppStyles({
+  content: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 112, width: '100%', maxWidth: 1100, alignSelf: 'center' },
   devicePicker: { gap: 8, paddingTop: 20, paddingBottom: 2 },
   deviceButton: { borderRadius: radius.pill, borderWidth: 1, borderColor: colours.line, backgroundColor: colours.surface, paddingHorizontal: 13, paddingVertical: 8 },
   deviceButtonActive: { borderColor: colours.ink, backgroundColor: colours.ink },
-  deviceButtonText: { color: colours.inkSoft, fontSize: 9, fontWeight: '800' },
+  deviceButtonText: { color: colours.inkSoft, fontSize: 11, fontWeight: '600' },
   deviceButtonTextActive: { color: colours.white },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  eyebrow: { color: colours.moss, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
-  title: { color: colours.ink, fontSize: 29, lineHeight: 34, fontWeight: '900', letterSpacing: -0.9, marginTop: 4 },
+  eyebrow: { color: colours.moss, fontSize: 12, fontWeight: '700', letterSpacing: 1.2 },
+  title: { color: colours.ink, fontSize: 36, lineHeight: 44, fontWeight: '700', letterSpacing: -0.9, marginTop: 4 },
   avatar: { width: 41, height: 41, borderRadius: 21, backgroundColor: colours.ink, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: colours.white, fontSize: 15, fontWeight: '900' },
+  avatarText: { color: colours.white, fontSize: 15, fontWeight: '700' },
   periodPicker: { flexDirection: 'row', backgroundColor: colours.surfaceMuted, borderRadius: radius.medium, padding: 4, marginTop: 17 },
   periodButton: { flex: 1, minHeight: 37, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   periodButtonSelected: { backgroundColor: colours.ink },
-  periodText: { color: colours.inkSoft, fontSize: 11, fontWeight: '800' },
+  periodText: { color: colours.inkSoft, fontSize: 13, fontWeight: '600' },
   periodTextSelected: { color: colours.white },
   dateStrip: { flexDirection: 'row', gap: 5, marginTop: 14, marginBottom: 13, paddingRight: 4 },
   dateItem: { width: 43, minHeight: 58, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   dateItemSelected: { backgroundColor: colours.coral },
-  dateWeekday: { color: colours.inkSoft, fontSize: 9, fontWeight: '800' },
-  dateNumber: { color: colours.ink, fontSize: 16, fontWeight: '900', marginTop: 4 },
+  dateWeekday: { color: colours.inkSoft, fontSize: 11, fontWeight: '600' },
+  dateNumber: { color: colours.ink, fontSize: 16, fontWeight: '700', marginTop: 4 },
   dateTextSelected: { color: colours.white },
   mapCard: { height: 300, backgroundColor: '#DCE4DC', borderRadius: radius.large, overflow: 'hidden', position: 'relative', ...shadow },
   noLocationCard: { minHeight: 180, backgroundColor: colours.blueSoft, borderRadius: radius.large, padding: 20, justifyContent: 'center', borderWidth: 1, borderColor: '#CFD9E9', ...shadow },
   noLocationIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: colours.blue, alignItems: 'center', justifyContent: 'center' },
-  noLocationIconText: { color: colours.white, fontSize: 15, fontWeight: '900' },
-  noLocationEyebrow: { color: colours.blue, fontSize: 8, fontWeight: '900', letterSpacing: 0.9, marginTop: 14 },
-  noLocationTitle: { color: colours.ink, fontSize: 19, fontWeight: '900', marginTop: 5 },
-  noLocationBody: { color: colours.inkSoft, fontSize: 10, lineHeight: 16, marginTop: 6, maxWidth: 330 },
+  noLocationIconText: { color: colours.white, fontSize: 15, fontWeight: '700' },
+  noLocationEyebrow: { color: colours.blue, fontSize: 10, fontWeight: '700', letterSpacing: 0.9, marginTop: 14 },
+  noLocationTitle: { color: colours.ink, fontSize: 19, fontWeight: '700', marginTop: 5 },
+  noLocationBody: { color: colours.inkSoft, fontSize: 12, lineHeight: 19, marginTop: 6, maxWidth: 330 },
   mapTopRow: { position: 'absolute', top: 13, left: 13, right: 13, flexDirection: 'row', justifyContent: 'space-between' },
   mapMetric: { backgroundColor: 'rgba(255,253,248,0.92)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 },
-  mapMetricValue: { color: colours.ink, fontSize: 12, fontWeight: '900' },
-  mapMetricLabel: { color: colours.inkSoft, fontSize: 8, marginTop: 2 },
+  mapMetricValue: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  mapMetricLabel: { color: colours.inkSoft, fontSize: 10, marginTop: 2 },
   mapLegend: { position: 'absolute', left: 12, bottom: 12, flexDirection: 'row', gap: 7 },
   mapOrigin: { position: 'absolute', right: 12, bottom: 12, backgroundColor: colours.amberSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 7 },
   mapOriginReal: { backgroundColor: colours.mossSoft },
-  mapOriginText: { color: colours.ink, fontSize: 7, fontWeight: '900', letterSpacing: 0.4 },
+  mapOriginText: { color: colours.ink, fontSize: 9, fontWeight: '700', letterSpacing: 0.4 },
   legendItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(23,34,31,0.9)', paddingHorizontal: 9, paddingVertical: 7, borderRadius: radius.pill },
   legendLine: { width: 15, height: 3, borderRadius: 2, marginRight: 5 },
   legendDash: { width: 15, height: 3, borderTopWidth: 2, borderStyle: 'dashed', borderColor: colours.amber, marginRight: 5 },
-  legendText: { color: colours.white, fontSize: 8, fontWeight: '800' },
+  legendText: { color: colours.white, fontSize: 10, fontWeight: '600' },
   placeChips: { gap: 7, paddingVertical: 10 },
   placeChip: { minWidth: 120, backgroundColor: colours.surface, borderRadius: 14, padding: 10, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colours.line },
   placeDot: { width: 9, height: 9, borderRadius: 5, marginRight: 8 },
-  placeTitle: { color: colours.ink, fontSize: 11, fontWeight: '900' },
-  placeDetail: { color: colours.inkSoft, fontSize: 8, marginTop: 2 },
+  placeTitle: { color: colours.ink, fontSize: 13, fontWeight: '700' },
+  placeDetail: { color: colours.inkSoft, fontSize: 10, marginTop: 2 },
   reconstructionStrip: { backgroundColor: colours.mossSoft, borderRadius: radius.medium, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 10 },
-  reconstructionKicker: { color: colours.moss, fontSize: 7, fontWeight: '900', letterSpacing: 0.8 },
-  reconstructionText: { color: colours.ink, fontSize: 9, lineHeight: 14, marginTop: 3 },
+  reconstructionKicker: { color: colours.moss, fontSize: 9, fontWeight: '700', letterSpacing: 0.8 },
+  reconstructionText: { color: colours.ink, fontSize: 11, lineHeight: 17, marginTop: 3 },
   desktopReconstructionStrip: { backgroundColor: colours.blueSoft, borderRadius: radius.medium, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 10 },
-  desktopReconstructionKicker: { color: colours.blue, fontSize: 7, fontWeight: '900', letterSpacing: 0.8 },
+  desktopReconstructionKicker: { color: colours.blue, fontSize: 9, fontWeight: '700', letterSpacing: 0.8 },
   locationTimeline: { backgroundColor: colours.surface, borderRadius: radius.large, borderWidth: 1, borderColor: colours.line, paddingHorizontal: 14, marginBottom: 10 },
   locationTimelineHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#EEEAE3' },
-  locationTimelineTitle: { color: colours.ink, fontSize: 12, fontWeight: '900' },
-  locationTimelineCount: { color: colours.moss, fontSize: 7, fontWeight: '900', letterSpacing: 0.6 },
+  locationTimelineTitle: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  locationTimelineCount: { color: colours.moss, fontSize: 9, fontWeight: '700', letterSpacing: 0.6 },
   locationSegmentRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EEEAE3' },
   locationSegmentRowLast: { borderBottomWidth: 0 },
   locationSegmentMark: { width: 7, height: 24, borderRadius: 4, backgroundColor: colours.blue, marginRight: 9 },
   locationSegmentMarkGap: { backgroundColor: colours.amber },
   locationSegmentTime: { width: 42 },
-  locationSegmentTimeText: { color: colours.ink, fontSize: 9, fontWeight: '900' },
-  locationSegmentTimeEnd: { color: colours.inkSoft, fontSize: 7, marginTop: 3 },
+  locationSegmentTimeText: { color: colours.ink, fontSize: 11, fontWeight: '700' },
+  locationSegmentTimeEnd: { color: colours.inkSoft, fontSize: 9, marginTop: 3 },
   locationSegmentCopy: { flex: 1, paddingRight: 7 },
-  locationSegmentTitle: { color: colours.ink, fontSize: 10, fontWeight: '900' },
-  locationSegmentDetail: { color: colours.inkSoft, fontSize: 8, lineHeight: 12, marginTop: 3 },
-  locationSegmentConfidence: { color: colours.inkSoft, fontSize: 8, fontWeight: '900' },
+  locationSegmentTitle: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  locationSegmentDetail: { color: colours.inkSoft, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  locationSegmentConfidence: { color: colours.inkSoft, fontSize: 10, fontWeight: '700' },
   daySummary: { backgroundColor: colours.ink, borderRadius: radius.large, padding: 16, flexDirection: 'row', alignItems: 'center' },
-  coverageBlock: { width: 72 },
-  coverageValue: { color: colours.white, fontSize: 20, fontWeight: '900' },
-  coverageLabel: { color: '#91A09A', fontSize: 8, marginTop: 2 },
+  coverageBlock: { width: 100 },
+  coverageValue: { color: colours.white, fontSize: 20, fontWeight: '700' },
+  coverageLabel: { color: '#91A09A', fontSize: 10, marginTop: 2 },
   summaryDivider: { width: 1, height: 35, backgroundColor: '#3A4642', marginRight: 11 },
   summaryStat: { flex: 1 },
-  summaryValue: { color: colours.white, fontSize: 12, fontWeight: '900' },
-  summaryLabel: { color: '#91A09A', fontSize: 8, marginTop: 3 },
+  summaryValue: { color: colours.white, fontSize: 12, fontWeight: '700' },
+  summaryLabel: { color: '#91A09A', fontSize: 10, marginTop: 3 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 25, marginBottom: 12 },
-  sectionTitle: { color: colours.ink, fontSize: 20, fontWeight: '900', letterSpacing: -0.5 },
-  sectionSubtitle: { color: colours.inkSoft, fontSize: 9, marginTop: 3 },
-  live: { color: colours.moss, fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
-  sectionTitleStandalone: { color: colours.ink, fontSize: 20, fontWeight: '900', letterSpacing: -0.5, marginTop: 27, marginBottom: 12 },
-  weekHero: { backgroundColor: colours.ink, borderRadius: radius.large, padding: 20, marginTop: 16 },
-  heroEyebrow: { color: '#91A09A', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  heroTitle: { color: colours.white, fontSize: 23, fontWeight: '900', letterSpacing: -0.5, marginTop: 7 },
-  heroBody: { color: '#B9C3BF', fontSize: 11, lineHeight: 17, marginTop: 5 },
-  weekBars: { height: 126, flexDirection: 'row', alignItems: 'flex-end', marginTop: 17 },
-  weekBarColumn: { flex: 1, alignItems: 'center' },
-  weekBarTrack: { height: 82, width: 17, borderRadius: 9, backgroundColor: '#30403B', overflow: 'hidden', justifyContent: 'flex-end' },
-  weekBarFill: { width: '100%', backgroundColor: colours.coral, borderRadius: 9 },
-  weekBarDay: { color: colours.white, fontSize: 9, fontWeight: '900', marginTop: 7 },
-  weekBarNumber: { color: '#7F8D88', fontSize: 8, marginTop: 2 },
-  compositionCard: { backgroundColor: colours.surface, borderRadius: radius.large, padding: 18, borderWidth: 1, borderColor: colours.line },
-  stackedBar: { height: 13, borderRadius: 7, overflow: 'hidden', flexDirection: 'row', marginBottom: 15 },
-  compositionRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 7 },
-  compositionDot: { width: 8, height: 8, borderRadius: 4, marginRight: 9 },
-  compositionLabel: { flex: 1, color: colours.ink, fontSize: 12, fontWeight: '700' },
-  compositionValue: { color: colours.inkSoft, fontSize: 11, fontWeight: '800' },
-  signalCard: { backgroundColor: colours.surface, borderRadius: radius.medium, padding: 15, flexDirection: 'row', marginBottom: 9, borderWidth: 1, borderColor: '#E7E0D6' },
-  signalIcon: { color: colours.moss, fontSize: 17, width: 31, fontWeight: '900' },
-  signalCopy: { flex: 1 },
-  signalTitle: { color: colours.ink, fontSize: 13, fontWeight: '900' },
-  signalBody: { color: colours.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 4 },
-  monthHero: { backgroundColor: colours.coral, borderRadius: radius.large, padding: 20, marginTop: 16 },
-  heroEyebrowDark: { color: '#7A3525', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  monthTitle: { color: colours.white, fontSize: 23, fontWeight: '900', letterSpacing: -0.5, marginTop: 7 },
-  monthBody: { color: '#FFE8E1', fontSize: 11, marginTop: 5 },
-  monthStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: 'rgba(122,53,37,0.24)' },
-  monthStatValue: { color: colours.white, fontSize: 17, fontWeight: '900' },
-  monthStatLabel: { color: '#FFE8E1', fontSize: 8, marginTop: 2 },
-  calendarCard: { backgroundColor: colours.surface, borderRadius: radius.large, padding: 16, borderWidth: 1, borderColor: colours.line },
-  calendarLabels: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 8 },
-  calendarLabel: { width: '13.5%', textAlign: 'center', color: colours.inkSoft, fontSize: 9, fontWeight: '900' },
-  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: '1%' },
-  calendarSpacer: { width: '13.42%', aspectRatio: 1 },
-  calendarCell: { width: '13.42%', aspectRatio: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  calendarNumber: { color: colours.ink, fontSize: 10, fontWeight: '800' },
-  calendarNumberLight: { color: colours.white },
-  calendarNote: { color: colours.inkSoft, fontSize: 9, lineHeight: 14, marginTop: 10, textAlign: 'center' },
-  monthStory: { backgroundColor: colours.mossSoft, borderRadius: radius.large, padding: 18 },
-  monthStoryKicker: { color: colours.moss, fontSize: 8, fontWeight: '900', letterSpacing: 1 },
-  monthStoryTitle: { color: colours.ink, fontSize: 17, lineHeight: 22, fontWeight: '900', marginTop: 7 },
-  monthStoryBody: { color: colours.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 6 },
+  sectionTitle: { color: colours.ink, fontSize: 20, fontWeight: '700', letterSpacing: -0.5 },
+  sectionSubtitle: { color: colours.inkSoft, fontSize: 11, marginTop: 3 },
+  live: { color: colours.moss, fontSize: 10, fontWeight: '700', letterSpacing: 0.6 },
 });

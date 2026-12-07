@@ -2,7 +2,9 @@
 
 ATIRA is a passive life-ontology and personal productivity product. It combines consented signals from location, device activity, health, calendars, and desktop companions to reconstruct a useful, inspectable account of a person's life with minimal manual input. Health is one contextual stream among many; ATIRA is not positioned as a medical or fitness product.
 
-This repository now contains a real Windows digital-activity alpha plus explicitly labelled native/synthetic sensor scaffolds. Raw observations, reversible device-scoped rules, real 7/30/90-day audits, and evidence-maturity gates are implemented. The product refuses to turn short or incomplete history into a fictional personal insight.
+This repository contains a real Windows digital-activity alpha plus explicitly labelled native/synthetic sensor scaffolds. Raw observations, device-scoped rules, 7/30/90-day charts and a persisted explanatory-pattern ledger are implemented. The next-stage release adds timing, engagement and evening-to-morning discoveries, with inspectable evidence and optional corrections.
+
+See [the October development handoff](Docs/product/2026-10-01-NEXT_STAGE_HANDOFF.md) for what changed, verification, remaining limits and the desktop update procedure.
 
 ## Run the prototype
 
@@ -90,6 +92,9 @@ See [Docs/decisions/0008-windows-desktop-shell.md](Docs/decisions/0008-windows-d
 See [Docs/decisions/0009-evidence-aggregation-and-fusion.md](Docs/decisions/0009-evidence-aggregation-and-fusion.md) for cumulative digital audits, noise filtering, and cross-source interpretation rules.
 See [Docs/decisions/0010-device-and-place-context.md](Docs/decisions/0010-device-and-place-context.md) for device identity, activity/place fusion, and the limits of IP and MAC-address evidence.
 See [Docs/integrations/HUAWEI_HEALTH_SETUP.md](Docs/integrations/HUAWEI_HEALTH_SETUP.md) for the wearable connector setup boundary.
+See [Docs/integrations/IOS_SCREEN_TIME_STRATEGY.md](Docs/integrations/IOS_SCREEN_TIME_STRATEGY.md) for the reviewed iPhone/iPad Screen Time capability ladder and research plan.
+See [Docs/decisions/0012-policy-aware-federated-data-plane.md](Docs/decisions/0012-policy-aware-federated-data-plane.md) for the source-aware local/cloud architecture.
+See [Docs/product/ONTOLOGY_IMPLEMENTATION_REVIEW.md](Docs/product/ONTOLOGY_IMPLEMENTATION_REVIEW.md) for the implemented ontology pipeline, scenario results, open product choices, and UI contract.
 
 See [ATIRA's brain under the hood](Docs/product/ONTOLOGICAL_REASONING_AUDIT.md) for the implemented ontological process, scenario ledger, and quality-audit method.
 

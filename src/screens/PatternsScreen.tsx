@@ -1,16 +1,32 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { buildDigitalAudit } from '../analytics/digitalAuditEngine';
+import { partitionBehaviorPatterns, PatternRecord, reviewBehaviorPattern } from '../analytics/behaviorPatterns';
+import { PatternVisualizations } from '../components/PatternVisualizations';
+import { ExplanationReview } from '../components/ExplanationReview';
+import { BrowserMeaningPanel, DeviceObservationScope, PatternReadoutPanel } from '../components/PatternContextPanel';
+import { buildPatternReadout, scopeDigitalObservations, selectableDigitalDevices } from '../analytics/patternReadout';
+import type { BrowserIntegrationStatus } from '../collectors/desktopCollectorClient';
+import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
+import { newestDesktopCapture } from '../collectors/desktopRecordingStatus';
+import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
+import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
 import { DeviceRecord, RawObservation } from '../data/contracts';
 import { DigitalActivityCategory, DigitalActivityRule, DigitalAudit, DigitalAuditRange } from '../domain/types';
-import { colours, radius } from '../theme';
+import { colours, radius, createAppStyles } from '../theme';
 
 type DomainId = 'overview' | 'work' | 'digital' | 'body' | 'sleep' | 'travel' | 'learning';
 
 interface Props {
+  desktopRecording?: DesktopRecordingStatus;
   observations: RawObservation[];
   devices: DeviceRecord[];
   rules: DigitalActivityRule[];
+  patterns: PatternRecord[];
+  onFeedback: (id: string, answer: 'fits' | 'does_not_fit' | null) => Promise<void>;
+  onExplanationFeedback: (patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null) => Promise<void>;
+  browserIntegration?: BrowserIntegrationStatus;
+  onUpsertRule?: (rule: Omit<DigitalActivityRule, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
 }
 
 const domains: { id: DomainId; label: string; source?: string }[] = [
@@ -39,25 +55,34 @@ const categoryColours: Record<DigitalActivityCategory, string> = {
   other: colours.inkSoft,
 };
 
-export function PatternsScreen({ observations, devices, rules }: Props) {
+export function PatternsScreen({ observations, devices, rules, patterns, onFeedback, onExplanationFeedback, browserIntegration, onUpsertRule, desktopRecording }: Props) {
   const [domainId, setDomainId] = useState<DomainId>('overview');
-  const [range, setRange] = useState<DigitalAuditRange>('7d');
-  const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null);
-  const audit = useMemo(() => buildDigitalAudit(observations, devices, rules, range), [devices, observations, range, rules]);
+  const [range, setRange] = useState<DigitalAuditRange>('30d');
+  const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
+  const selectable = useMemo(() => selectableDigitalDevices(observations, devices), [observations, devices]);
+  const effectiveDevice = selectedDevice && selectable.some((d) => d.id === selectedDevice) ? selectedDevice : null;
+  const scopedObservations = useMemo(() => scopeDigitalObservations(observations, effectiveDevice), [observations, effectiveDevice]);
+  const latestCapture = newestDesktopCapture(scopedObservations);
+  const audit = useMemo(() => buildDigitalAudit(scopedObservations, devices, rules, range), [devices, scopedObservations, range, rules]);
+  const readout = useMemo(() => buildPatternReadout(audit, scopedObservations, devices, rules), [audit, scopedObservations, devices, rules]);
+  const scopedPatterns = patterns.filter((p) => (!effectiveDevice || p.deviceId === effectiveDevice) && (domainId !== 'work' || p.family !== 'digital_window') && !p.observationIds.some((id) => readout.flaggedObservationIds.includes(id)));
+  const scopeLabel = effectiveDevice ? selectable.find((d) => d.id === effectiveDevice)!.label : selectable.length === 1 ? selectable[0].label : `${selectable.length} computers · summed device-time`;
   const domain = domains.find((item) => item.id === domainId) ?? domains[0];
   const unavailable = Boolean(domain.source) && !(domain.id === 'learning' && audit.purposes.find((item) => item.purpose === 'learning')?.durationSeconds);
 
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>PATTERNS</Text>
-      <Text style={styles.title}>Your history, without the guesswork.</Text>
-      <Text style={styles.subtitle}>Facts appear immediately. Signals and insights unlock only when the evidence earns them.</Text>
+      <Text style={styles.title}>What your devices reveal.</Text>
+      <Text style={styles.subtitle}>Insights first. The recorded activity behind them, when you want to explore.</Text>
+      {desktopRecording && !desktopRecording.healthy && <DesktopRecordingNotice recording={desktopRecording} compact />}
+      <DeviceObservationScope devices={selectable} selected={effectiveDevice} onSelect={setSelectedDevice} latestCapture={latestCapture} />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.domainStrip}>
         {domains.map((item) => {
           const selected = item.id === domainId;
           return (
-            <Pressable key={item.id} onPress={() => setDomainId(item.id)} style={[styles.domainChip, selected && styles.domainChipSelected]}>
+            <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => setDomainId(item.id)} style={[styles.domainChip, selected && styles.domainChipSelected]}>
               <Text style={[styles.domainLabel, selected && styles.domainLabelSelected]}>{item.label}</Text>
             </Pressable>
           );
@@ -66,7 +91,7 @@ export function PatternsScreen({ observations, devices, rules }: Props) {
 
       <View style={styles.rangePicker}>
         {ranges.map((item) => (
-          <Pressable key={item.id} onPress={() => setRange(item.id)} style={[styles.rangeItem, item.id === range && styles.rangeSelected]}>
+          <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === range }} onPress={() => setRange(item.id)} style={[styles.rangeItem, item.id === range && styles.rangeSelected]}>
             <Text style={[styles.rangeText, item.id === range && styles.rangeTextSelected]}>{item.label}</Text>
           </Pressable>
         ))}
@@ -74,41 +99,39 @@ export function PatternsScreen({ observations, devices, rules }: Props) {
 
       {unavailable ? <UnavailableDomain label={domain.label} source={domain.source ?? 'the relevant source'} /> : (
         <>
-          <MaturityHero audit={audit} domainId={domainId} />
+          <PatternReadoutPanel readout={readout} />
+          {scopedPatterns.length > 0 && <BehaviorDiscoveries patterns={scopedPatterns} devices={devices} onFeedback={onFeedback} onExplanationFeedback={onExplanationFeedback} />}
+          {!readout.findings.length && !partitionBehaviorPatterns(scopedPatterns).visible.length && <MaturityHero audit={audit} domainId={domainId} patterns={scopedPatterns} />}
+          <BrowserMeaningPanel readout={readout} audit={audit} rules={rules} integration={browserIntegration} onSave={onUpsertRule} />
+          <Text style={[styles.sectionTitle, { marginTop: 24 }]}>The recorded evidence</Text>
+          <Text style={styles.subtitle}>{scopeLabel} · {rangeLabel(range)} · local calendar days. Days with records are not fully observed days.</Text>
           <AuditSummary audit={audit} domainId={domainId} />
+          {audit.devices.length > 1 && <Text style={styles.subtitle}>{formatDuration(audit.elapsedSeconds ?? audit.totalSeconds)} elapsed observed time across your computers · {formatDuration(audit.simultaneousDeviceSeconds ?? 0)} overlapping device-time. The charts show summed device-time, not extra hours in your day. Overlap does not prove that you personally attended to both devices.</Text>}
+          <PatternVisualizations audit={audit} workOnly={domainId === 'work'} scopeLabel={scopeLabel} flaggedDays={[...new Set(readout.warnings.map((w) => w.dayId))]} />
           <InteractionShape audit={audit} domainId={domainId} />
-          <DailyChart audit={audit} domainId={domainId} />
-          <HourlyDistribution audit={audit} domainId={domainId} />
-          <Breakdown audit={audit} domainId={domainId} />
+          {(domainId === 'work' || domainId === 'learning') && <Breakdown audit={audit} domainId={domainId} />}
           <ApplicationRanking audit={audit} domainId={domainId} />
-          <InsightSection audit={audit} expandedEvidenceId={expandedEvidenceId} onToggleEvidence={setExpandedEvidenceId} />
+
         </>
       )}
     </ScrollView>
   );
 }
 
-function MaturityHero({ audit, domainId }: { audit: DigitalAudit; domainId: DomainId }) {
+function MaturityHero({ audit, domainId, patterns }: { audit: DigitalAudit; domainId: DomainId; patterns: PatternRecord[] }) {
   const workSeconds = audit.purposes.find((item) => item.purpose === 'work')?.durationSeconds ?? 0;
-  const title = audit.totalSeconds === 0
+  const activePatterns = partitionBehaviorPatterns(patterns).visible;
+  const title = activePatterns.length ? `${activePatterns.length} ${activePatterns.length === 1 ? 'discovery' : 'discoveries'} about your rhythm.` : audit.totalSeconds === 0
     ? 'Waiting for the first complete sessions.'
-    : audit.maturity === 'audit'
-      ? 'ATIRA is still learning.'
-      : audit.maturity === 'emerging'
-        ? 'An early signal is taking shape.'
-        : 'A repeated pattern has enough history.';
-  const body = audit.totalSeconds === 0
+    : 'Building your personal baseline.';
+  const body = activePatterns.length ? 'ATIRA compares your behaviour over time, on each device. Discoveries use up to 90 days of history; the charts below follow your selected range.' : audit.totalSeconds === 0
     ? 'Keep the Windows collector running while you use the computer. Missing evidence is never treated as zero activity.'
-    : audit.maturity === 'audit'
-      ? `${audit.observedDayCount} of ${audit.expectedDayCount} days contain usable digital evidence. The audit is real; a personal pattern is not established yet.`
-      : audit.maturity === 'emerging'
-        ? 'Two sufficiently covered periods can now be compared, but the result remains provisional.'
-        : 'At least 28 days and repeated occurrences support the statement below. It remains an association, not a causal claim.';
+    : `${audit.observedDayCount} of ${audit.expectedDayCount} days contain usable digital evidence. ATIRA is looking for repeated timing, engagement and evening-to-morning relationships across up to 90 days of history.`;
   return (
     <View style={styles.hero}>
       <View style={styles.heroTop}>
-        <Text style={styles.heroEyebrow}>{audit.maturity.toUpperCase()} · {rangeLabel(audit.range).toUpperCase()}</Text>
-        <View style={styles.maturityBadge}><Text style={styles.maturityBadgeText}>{audit.maturity === 'audit' ? 'FACTS ONLY' : audit.maturity.toUpperCase()}</Text></View>
+        <Text style={styles.heroEyebrow}>{activePatterns.length ? 'PERSONAL PATTERNS' : 'OBSERVED HISTORY'} · {rangeLabel(audit.range).toUpperCase()}</Text>
+        <View style={styles.maturityBadge}><Text style={styles.maturityBadgeText}>{activePatterns.length ? 'DISCOVERIES' : 'BUILDING CONTEXT'}</Text></View>
       </View>
       <Text style={styles.heroTitle}>{title}</Text>
       <Text style={styles.heroBody}>{body}</Text>
@@ -123,8 +146,8 @@ function AuditSummary({ audit, domainId }: { audit: DigitalAudit; domainId: Doma
   const primary = domainId === 'work' ? workSeconds : audit.totalSeconds;
   return (
     <View style={styles.metricsRow}>
-      <Metric value={formatDuration(primary)} label={domainId === 'work' ? 'classified work' : 'observed time'} />
-      <Metric value={`${audit.observedDayCount}/${audit.expectedDayCount}`} label="days observed" />
+      <Metric value={formatDuration(primary)} label={domainId === 'work' ? 'classified work' : 'recorded device-time'} />
+      <Metric value={`${audit.observedDayCount}/${audit.expectedDayCount}`} label="days containing activity records" />
       <Metric value={formatDuration(unknownSeconds)} label="purpose unknown" />
       <Metric value={String(audit.devices.length)} label={audit.devices.length === 1 ? 'device' : 'devices'} />
     </View>
@@ -133,6 +156,51 @@ function AuditSummary({ audit, domainId }: { audit: DigitalAudit; domainId: Doma
 
 function Metric({ value, label }: { value: string; label: string }) {
   return <View style={styles.metricCard}><Text style={styles.metricValue}>{value}</Text><Text style={styles.metricLabel}>{label}</Text></View>;
+}
+
+function BehaviorDiscoveries({ patterns, devices, onFeedback, onExplanationFeedback }: { patterns: PatternRecord[]; devices: DeviceRecord[]; onFeedback: Props['onFeedback']; onExplanationFeedback: Props['onExplanationFeedback'] }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [showReviewed, setShowReviewed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { visible, reviewed } = partitionBehaviorPatterns(patterns);
+  const displayed = [...visible, ...(showReviewed ? reviewed : [])];
+  const save = async (record: PatternRecord, answer: 'fits' | 'does_not_fit' | null) => {
+    setBusy(record.id); setError(null);
+    try { await onFeedback(record.id, answer); }
+    catch { setError('Could not save your feedback. Please try again.'); }
+    finally { setBusy(null); }
+  };
+  const saveExplanation = async (record: PatternRecord, id: ExplanationKind, answer: 'fits' | 'does_not_fit' | null) => {
+    setBusy(record.id); setError(null);
+    try { await onExplanationFeedback(record.id, id, answer); }
+    catch { setError('Could not save your explanation correction. Please try again.'); }
+    finally { setBusy(null); }
+  };
+  return <View style={styles.section}>
+    <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>Discoveries</Text><Text style={styles.sectionMeta}>personal baselines · up to 90 days</Text></View>
+    {visible.length === 0 && <View style={styles.learningCard}><Text style={styles.learningKicker}>{reviewed.length ? 'YOUR FEEDBACK IS REMEMBERED' : 'BUILDING YOUR BASELINE'}</Text><Text style={styles.learningTitle}>{reviewed.length ? 'No repeated claims to review.' : 'Looking for what repeats — and what explains it.'}</Text><Text style={styles.learningBody}>{reviewed.length ? 'Reviewed claims stay out of your discoveries. A changed interpretation needs new recorded days before ATIRA asks you to reconsider it.' : 'Timing patterns can emerge after six substantial recorded days. Engagement comparisons need eight measured days; evening-to-morning patterns need recorded evenings and comparable mornings. Nothing needs to be logged manually.'}</Text></View>}
+    {reviewed.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReviewed }} onPress={() => setShowReviewed(!showReviewed)} style={styles.evidenceButton}><Text style={styles.evidenceAction}>{showReviewed ? 'Hide' : 'View'} reviewed discoveries ({reviewed.length})</Text></Pressable>}
+    {displayed.map((record) => {
+      const review = reviewBehaviorPattern(record);
+      const rejected = review.status === 'challenged' || review.status === 'dormant';
+      const selectedAnswer = review.status === 'dormant' ? record.feedback?.answer ?? null : review.status === 'accepted' ? 'fits' : review.status === 'challenged' ? 'does_not_fit' : null;
+      const isExpanded = expanded === record.id;
+      const maximum = record.comparison ? Math.max(...record.comparison.values, 1) : 1;
+      return <View key={record.id} style={[styles.insightCard, rejected && styles.challengedCard]}>
+        <Text style={styles.insightKicker}>{review.status === 'dormant' ? 'PREVIOUSLY REVIEWED · NOT CURRENT' : rejected ? 'CHALLENGED BY YOU' : review.status === 'reconsidered' ? 'CHANGED PATTERN · NEW EVIDENCE' : record.maturity.toUpperCase()} · {record.sampleDays} DAYS · {devices.find((item) => item.id === record.deviceId)?.label ?? 'Recorded device'}</Text>
+        <Text style={styles.insightTitle}>{record.title}</Text><Text style={styles.insightBody}>{record.summary}</Text>
+        <ExplanationReview record={record} expanded={isExpanded} busy={busy != null} onFeedback={(id, answer) => void saveExplanation(record, id, answer)} />
+        {record.comparison && <View style={styles.comparison}>{record.comparison.labels.map((text, index) => <View key={text} style={styles.comparisonRow}><Text style={styles.comparisonLabel}>{text}</Text><View style={styles.comparisonTrack}><View style={[styles.comparisonFill, { width: `${record.comparison!.values[index] / maximum * 100}%`, backgroundColor: index === 0 ? colours.moss : colours.coral }]} /></View><Text style={styles.comparisonValue}>{record.comparison!.values[index]}{record.comparison!.unit}</Text></View>)}</View>}
+        {record.personalBaseline && <Text style={styles.insightBody}>Personal comparison · {record.personalBaseline.historicalDays.length} earlier matching days → {record.personalBaseline.recentDays.length} recent days · {record.personalBaseline.recentDays[0]} to {record.personalBaseline.recentDays.at(-1)}</Text>}
+        {review.status === 'reconsidered' && <Text style={styles.insightBody}>You challenged the earlier claim. The pattern has changed across {review.newDays} new recorded days; your earlier feedback is still retained.</Text>}
+        <View style={styles.confidenceRow}><Text style={styles.confidenceText}>{review.status === 'accepted' ? 'Fits your experience · ' : ''}revision {record.revision} · not a causal conclusion</Text><Pressable accessibilityRole="button" accessibilityState={{ expanded: isExpanded }} onPress={() => setExpanded(isExpanded ? null : record.id)} style={styles.evidenceButton}><Text style={styles.evidenceAction}>{isExpanded ? 'Hide reasoning' : 'Why this?'}</Text></Pressable></View>
+        {isExpanded && <View style={styles.evidenceBox}><Text style={styles.evidenceLabel}>How ATIRA reached this</Text>{record.reasoning.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={[styles.evidenceLabel, { marginTop: 12 }]}>Other explanations to test</Text>{record.alternatives.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={styles.evidenceCount}>{record.observationIds.length} source observations · engine v{record.engineVersion}</Text></View>}
+        <View style={styles.feedbackRow}><Text style={styles.feedbackPrompt}>{record.dormant ? 'Saved for review; not a current discovery.' : rejected ? 'Kept as challenged, not endorsed.' : 'Does this fit your experience?'}</Text>{(['fits', 'does_not_fit'] as const).map((answer) => <Pressable key={answer} accessibilityRole="button" accessibilityState={{ selected: selectedAnswer === answer }} disabled={busy != null} onPress={() => void save(record, selectedAnswer === answer ? null : answer)} style={[styles.feedbackButton, selectedAnswer === answer && styles.feedbackSelected]}><Text style={styles.feedbackText}>{answer === 'fits' ? 'Fits' : 'Doesn’t fit'}</Text></Pressable>)}</View>
+      </View>;
+    })}
+    {error && <Text accessibilityRole="alert" style={styles.feedbackError}>{error}</Text>}
+  </View>;
 }
 
 function InteractionShape({ audit, domainId }: { audit: DigitalAudit; domainId: DomainId }) {
@@ -154,68 +222,6 @@ function InteractionShape({ audit, domainId }: { audit: DigitalAudit; domainId: 
     <View style={styles.interactionCard}>
       <View style={styles.interactionCopy}><Text style={styles.interactionKicker}>INTERACTION SHAPE</Text><Text style={styles.interactionTitle}>{title}</Text><Text style={styles.interactionBody}>{body} This is context for later insights, not a productivity score.</Text></View>
       <View style={styles.interactionMeasure}><Text style={styles.interactionValue}>{Math.round(share * 100)}%</Text><Text style={styles.interactionLabel}>hands-on share</Text></View>
-    </View>
-  );
-}
-
-function DailyChart({ audit, domainId }: { audit: DigitalAudit; domainId: DomainId }) {
-  const dailyPoints = audit.days.map((day) => ({
-    id: day.dayId,
-    label: day.dayId.slice(8),
-    observed: day.observed,
-    value: domainId === 'work' ? day.purposes.find((item) => item.purpose === 'work')?.durationSeconds ?? 0 : day.totalSeconds,
-  }));
-  const points = audit.range === '90d'
-    ? Array.from({ length: Math.ceil(dailyPoints.length / 7) }, (_, index) => {
-        const week = dailyPoints.slice(index * 7, index * 7 + 7);
-        return { id: `week-${index}`, label: `W${index + 1}`, observed: week.some((day) => day.observed), value: week.reduce((total, day) => total + day.value, 0) };
-      })
-    : dailyPoints;
-  const values = points.map((point) => point.value);
-  const maximum = Math.max(...values, 1);
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>Observed days</Text><Text style={styles.sectionMeta}>{audit.coveragePercent}% day coverage</Text></View>
-      <View style={styles.chartCard}>
-        <View style={styles.chartArea}>
-          {points.map((day, index) => {
-            const value = values[index];
-            const height = day.observed ? Math.max(5, Math.round((value / maximum) * 100)) : 2;
-            return (
-              <View key={day.id} style={styles.chartColumn}>
-                <View style={styles.barTrack}><View style={[styles.barFill, !day.observed && styles.barMissing, { height: `${height}%` }]} /></View>
-                <Text style={[styles.dayLabel, !day.observed && styles.dayMissing]}>{day.label}</Text>
-              </View>
-            );
-          })}
-        </View>
-        <View style={styles.missingLegend}><View style={styles.missingDot} /><Text style={styles.missingText}>Thin grey marks mean missing coverage, not zero activity.</Text></View>
-      </View>
-    </View>
-  );
-}
-
-function HourlyDistribution({ audit, domainId }: { audit: DigitalAudit; domainId: DomainId }) {
-  const points = audit.hours.map((item) => ({
-    hour: item.hour,
-    value: domainId === 'work' ? item.purposes.find((purpose) => purpose.purpose === 'work')?.durationSeconds ?? 0 : item.totalSeconds,
-  }));
-  const maximum = Math.max(...points.map((item) => item.value), 1);
-  const activeHours = points.filter((item) => item.value > 0);
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>Observed by hour</Text><Text style={styles.sectionMeta}>local device time</Text></View>
-      <View style={styles.hourCard}>
-        <View style={styles.hourChart}>
-          {points.map((point) => (
-            <View key={point.hour} style={styles.hourColumn}>
-              <View style={[styles.hourBar, { height: `${Math.max(point.value > 0 ? 6 : 1, Math.round((point.value / maximum) * 100))}%` }]} />
-              {point.hour % 6 === 0 ? <Text style={styles.hourLabel}>{String(point.hour).padStart(2, '0')}</Text> : null}
-            </View>
-          ))}
-        </View>
-        <Text style={styles.hourFootnote}>{activeHours.length > 0 ? `${activeHours.length} hour bucket${activeHours.length === 1 ? '' : 's'} contain observed activity.` : 'No observed activity in this range.'}</Text>
-      </View>
     </View>
   );
 }
@@ -260,35 +266,6 @@ function ApplicationRanking({ audit, domainId }: { audit: DigitalAudit; domainId
   );
 }
 
-function InsightSection({ audit, expandedEvidenceId, onToggleEvidence }: { audit: DigitalAudit; expandedEvidenceId: string | null; onToggleEvidence: (id: string | null) => void }) {
-  const statements = [...audit.insights, ...audit.signals];
-  return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>What ATIRA can honestly say</Text><Text style={styles.sectionMeta}>{audit.maturity}</Text></View>
-      {statements.length === 0 ? (
-        <View style={styles.learningCard}>
-          <Text style={styles.learningKicker}>LEARNING STATE</Text>
-          <Text style={styles.learningTitle}>No personal pattern claimed yet.</Text>
-          <Text style={styles.learningBody}>ATIRA needs comparable periods for an emerging signal and at least 28 days with repeated evidence for an established insight.</Text>
-        </View>
-      ) : statements.map((statement) => {
-        const expanded = expandedEvidenceId === statement.id;
-        return (
-          <Pressable key={statement.id} onPress={() => onToggleEvidence(expanded ? null : statement.id)} style={styles.insightCard}>
-            <Text style={styles.insightKicker}>{statement.maturity.toUpperCase()}</Text>
-            <Text style={styles.insightTitle}>{statement.title}</Text>
-            <Text style={styles.insightBody}>{statement.summary}</Text>
-            <View style={styles.confidenceRow}><Text style={styles.confidenceText}>{Math.round(statement.confidence * 100)}% confidence</Text><Text style={styles.evidenceAction}>{expanded ? 'Hide evidence' : 'Inspect evidence'}</Text></View>
-            {expanded && statement.evidence.map((evidence) => (
-              <View key={evidence.id} style={styles.evidenceBox}><Text style={styles.evidenceLabel}>{evidence.label}</Text><Text style={styles.evidenceDetail}>{evidence.detail}</Text><Text style={styles.evidenceCount}>{evidence.observationIds.length} raw observation{evidence.observationIds.length === 1 ? '' : 's'}</Text></View>
-            ))}
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 function UnavailableDomain({ label, source }: { label: string; source: string }) {
   return (
     <View style={styles.unavailableCard}>
@@ -304,96 +281,81 @@ function labelWords(value: string) { return value.replaceAll('_', ' ').replace(/
 function purposeColour(purpose: string) { return purpose === 'work' ? colours.moss : purpose === 'learning' ? '#596FA5' : purpose === 'personal' ? colours.coral : colours.inkSoft; }
 function formatDuration(seconds: number) { if (seconds <= 0) return '0m'; const hours = Math.floor(seconds / 3600); const minutes = Math.round((seconds % 3600) / 60); return hours > 0 ? `${hours}h ${minutes}m` : `${Math.max(1, minutes)}m`; }
 
-const styles = StyleSheet.create({
-  content: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 120, width: '100%', maxWidth: 920, alignSelf: 'center' },
-  eyebrow: { color: colours.coral, fontSize: 10, fontWeight: '900', letterSpacing: 1.3 },
-  title: { color: colours.ink, fontSize: 30, lineHeight: 36, fontWeight: '900', letterSpacing: -0.9, marginTop: 5 },
-  subtitle: { color: colours.inkSoft, fontSize: 12, lineHeight: 18, marginTop: 6, maxWidth: 620 },
+const styles = createAppStyles({
+  challengedCard: { opacity: 0.7 }, comparison: { gap: 9, marginTop: 17 }, comparisonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }, comparisonLabel: { minWidth: 120, maxWidth: 165, flexGrow: 1, color: colours.inkSoft, fontSize: 11 }, comparisonTrack: { flexGrow: 3, flexBasis: 120, height: 9, backgroundColor: '#EBEBE3', borderRadius: 8, overflow: 'hidden' }, comparisonFill: { height: 9, borderRadius: 8 }, comparisonValue: { minWidth: 40, color: colours.ink, fontSize: 12, fontWeight: '700' },
+  feedbackRow: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colours.line, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }, feedbackPrompt: { flexGrow: 1, color: colours.inkSoft, fontSize: 11 }, feedbackButton: { minHeight: 44, paddingHorizontal: 14, borderRadius: 11, borderColor: colours.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }, feedbackSelected: { backgroundColor: '#E2EEE5', borderColor: colours.moss }, feedbackText: { fontSize: 11, fontWeight: '700', color: colours.moss }, evidenceButton: { paddingHorizontal: 9, minHeight: 44, justifyContent: 'center' }, feedbackError: { color: colours.coral, fontSize: 12, marginTop: 9 },
+  content: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 120, width: '100%', maxWidth: 920, alignSelf: 'center' },
+  eyebrow: { color: colours.coral, fontSize: 12, fontWeight: '700', letterSpacing: 1.3 },
+  title: { color: colours.ink, fontSize: 36, lineHeight: 44, fontWeight: '700', letterSpacing: -0.9, marginTop: 5 },
+  subtitle: { color: colours.inkSoft, fontSize: 12, lineHeight: 21, marginTop: 6, maxWidth: 620 },
   domainStrip: { gap: 7, paddingVertical: 17 },
   domainChip: { minHeight: 39, borderRadius: radius.pill, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line },
   domainChipSelected: { backgroundColor: colours.ink, borderColor: colours.ink },
-  domainLabel: { color: colours.inkSoft, fontSize: 10, fontWeight: '800' },
+  domainLabel: { color: colours.inkSoft, fontSize: 12, fontWeight: '600' },
   domainLabelSelected: { color: colours.white },
   rangePicker: { flexDirection: 'row', backgroundColor: colours.surfaceMuted, borderRadius: radius.medium, padding: 4, marginBottom: 14 },
   rangeItem: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
   rangeSelected: { backgroundColor: colours.ink },
-  rangeText: { color: colours.inkSoft, fontSize: 10, fontWeight: '800' },
+  rangeText: { color: colours.inkSoft, fontSize: 12, fontWeight: '600' },
   rangeTextSelected: { color: colours.white },
   hero: { backgroundColor: colours.ink, borderRadius: radius.large, padding: 22 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heroEyebrow: { color: '#90ADA3', fontSize: 8, fontWeight: '900', letterSpacing: 1.2 },
+  heroEyebrow: { color: '#90ADA3', fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
   maturityBadge: { backgroundColor: '#2D413B', paddingHorizontal: 9, paddingVertical: 5, borderRadius: radius.pill },
-  maturityBadgeText: { color: '#BBD0C9', fontSize: 7, fontWeight: '900', letterSpacing: 0.8 },
-  heroTitle: { color: colours.white, fontSize: 23, lineHeight: 29, fontWeight: '900', marginTop: 18 },
-  heroBody: { color: '#BECBC7', fontSize: 11, lineHeight: 17, marginTop: 7, maxWidth: 650 },
-  heroFootnote: { color: '#87B7A6', fontSize: 9, fontWeight: '700', marginTop: 13 },
+  maturityBadgeText: { color: '#BBD0C9', fontSize: 9, fontWeight: '700', letterSpacing: 0.8 },
+  heroTitle: { color: colours.white, fontSize: 23, lineHeight: 29, fontWeight: '700', marginTop: 18 },
+  heroBody: { color: '#BECBC7', fontSize: 13, lineHeight: 20, marginTop: 7, maxWidth: 650 },
+  heroFootnote: { color: '#87B7A6', fontSize: 11, fontWeight: '700', marginTop: 13 },
   metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9 },
   metricCard: { flexGrow: 1, flexBasis: 150, backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.medium, padding: 15 },
-  metricValue: { color: colours.ink, fontSize: 20, fontWeight: '900' },
-  metricLabel: { color: colours.inkSoft, fontSize: 8, fontWeight: '700', marginTop: 4 },
+  metricValue: { color: colours.ink, fontSize: 20, fontWeight: '700' },
+  metricLabel: { color: colours.inkSoft, fontSize: 10, fontWeight: '700', marginTop: 4 },
   interactionCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E7EFEA', borderRadius: radius.large, padding: 18, marginTop: 9 },
   interactionCopy: { flex: 1, paddingRight: 18 },
-  interactionKicker: { color: colours.moss, fontSize: 7, fontWeight: '900', letterSpacing: 1.1 },
-  interactionTitle: { color: colours.ink, fontSize: 17, fontWeight: '900', marginTop: 6 },
-  interactionBody: { color: colours.inkSoft, fontSize: 9, lineHeight: 14, marginTop: 4 },
+  interactionKicker: { color: colours.moss, fontSize: 9, fontWeight: '700', letterSpacing: 1.1 },
+  interactionTitle: { color: colours.ink, fontSize: 17, fontWeight: '700', marginTop: 6 },
+  interactionBody: { color: colours.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 4 },
   interactionMeasure: { minWidth: 92, alignItems: 'center', borderLeftWidth: 1, borderLeftColor: '#C7D8CF', paddingLeft: 16 },
-  interactionValue: { color: colours.moss, fontSize: 25, fontWeight: '900' },
-  interactionLabel: { color: colours.inkSoft, fontSize: 7, fontWeight: '800', marginTop: 2 },
+  interactionValue: { color: colours.moss, fontSize: 25, fontWeight: '700' },
+  interactionLabel: { color: colours.inkSoft, fontSize: 9, fontWeight: '600', marginTop: 2 },
   section: { marginTop: 23 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 9 },
-  sectionTitle: { color: colours.ink, fontSize: 17, fontWeight: '900' },
-  sectionMeta: { color: colours.inkSoft, fontSize: 8, fontWeight: '800' },
-  chartCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, padding: 16 },
-  hourCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, padding: 16 },
-  hourChart: { height: 120, flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  hourColumn: { flex: 1, height: '100%', justifyContent: 'flex-end', alignItems: 'center' },
-  hourBar: { width: '72%', minHeight: 1, backgroundColor: colours.blue, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
-  hourLabel: { position: 'absolute', bottom: -16, color: colours.inkSoft, fontSize: 8, fontWeight: '700' },
-  hourFootnote: { marginTop: 24, color: colours.inkSoft, fontSize: 11 },
-  chartArea: { height: 150, flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  chartColumn: { flex: 1, height: '100%', alignItems: 'center' },
-  barTrack: { flex: 1, width: '72%', backgroundColor: 'transparent', borderRadius: 7, overflow: 'hidden', justifyContent: 'flex-end' },
-  barFill: { width: '100%', backgroundColor: colours.moss, borderRadius: 7, minHeight: 2 },
-  barMissing: { backgroundColor: '#CBC5BB' },
-  dayLabel: { color: colours.inkSoft, fontSize: 7, fontWeight: '800', marginTop: 6 },
-  dayMissing: { color: '#AAA399' },
-  missingLegend: { flexDirection: 'row', alignItems: 'center', marginTop: 13 },
-  missingDot: { width: 8, height: 2, backgroundColor: '#CBC5BB', marginRight: 7 },
-  missingText: { color: colours.inkSoft, fontSize: 8 },
+  sectionTitle: { color: colours.ink, fontSize: 17, fontWeight: '700' },
+  sectionMeta: { color: colours.inkSoft, fontSize: 10, fontWeight: '600' },
   breakdownCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, paddingHorizontal: 16, paddingVertical: 5 },
   breakdownRow: { minHeight: 42, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EEEAE3' },
   categoryDot: { width: 8, height: 8, borderRadius: 4, marginRight: 10 },
-  breakdownLabel: { flex: 1, color: colours.ink, fontSize: 11, fontWeight: '800' },
-  breakdownValue: { color: colours.ink, fontSize: 11, fontWeight: '900' },
+  breakdownLabel: { flex: 1, color: colours.ink, fontSize: 13, fontWeight: '600' },
+  breakdownValue: { color: colours.ink, fontSize: 13, fontWeight: '700' },
   appCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, paddingHorizontal: 16 },
-  appRow: { minHeight: 72, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EEEAE3', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  appRow: { minHeight: 72, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EEEAE3', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
   appIdentity: { flex: 1, minWidth: 130 },
-  appName: { color: colours.ink, fontSize: 12, fontWeight: '900' },
-  appDevice: { color: colours.inkSoft, fontSize: 8, marginTop: 3 },
+  appName: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  appDevice: { color: colours.inkSoft, fontSize: 10, marginTop: 3 },
   appMeasure: { width: 120 },
-  appDuration: { color: colours.ink, fontSize: 10, fontWeight: '900', textAlign: 'right' },
+  appDuration: { color: colours.ink, fontSize: 12, fontWeight: '700', textAlign: 'right' },
   appTrack: { height: 4, backgroundColor: colours.surfaceMuted, borderRadius: 2, marginTop: 6, overflow: 'hidden' },
   appFill: { height: 4, backgroundColor: colours.moss, borderRadius: 2 },
-  ruleBadge: { color: colours.inkSoft, backgroundColor: colours.surfaceMuted, borderRadius: radius.pill, paddingHorizontal: 7, paddingVertical: 4, fontSize: 6, fontWeight: '900', overflow: 'hidden' },
+  ruleBadge: { color: colours.inkSoft, backgroundColor: colours.surfaceMuted, borderRadius: radius.pill, paddingHorizontal: 7, paddingVertical: 4, fontSize: 8, fontWeight: '700', overflow: 'hidden' },
   ruleBadgeUser: { color: colours.moss, backgroundColor: colours.mossSoft },
-  emptyText: { color: colours.inkSoft, fontSize: 10, lineHeight: 16, paddingVertical: 16 },
+  emptyText: { color: colours.inkSoft, fontSize: 12, lineHeight: 19, paddingVertical: 16 },
   learningCard: { backgroundColor: colours.mossSoft, borderRadius: radius.large, padding: 20 },
-  learningKicker: { color: colours.moss, fontSize: 8, fontWeight: '900', letterSpacing: 1.2 },
-  learningTitle: { color: colours.ink, fontSize: 17, fontWeight: '900', marginTop: 8 },
-  learningBody: { color: colours.inkSoft, fontSize: 10, lineHeight: 16, marginTop: 6 },
+  learningKicker: { color: colours.moss, fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
+  learningTitle: { color: colours.ink, fontSize: 17, fontWeight: '700', marginTop: 8 },
+  learningBody: { color: colours.inkSoft, fontSize: 12, lineHeight: 19, marginTop: 6 },
   insightCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, padding: 19, marginBottom: 9 },
-  insightKicker: { color: colours.moss, fontSize: 8, fontWeight: '900', letterSpacing: 1.1 },
-  insightTitle: { color: colours.ink, fontSize: 16, fontWeight: '900', lineHeight: 21, marginTop: 8 },
-  insightBody: { color: colours.inkSoft, fontSize: 10, lineHeight: 16, marginTop: 6 },
+  insightKicker: { color: colours.moss, fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
+  insightTitle: { color: colours.ink, fontSize: 16, fontWeight: '700', lineHeight: 21, marginTop: 8 },
+  insightBody: { color: colours.inkSoft, fontSize: 12, lineHeight: 19, marginTop: 6 },
   confidenceRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 },
-  confidenceText: { color: colours.inkSoft, fontSize: 8, fontWeight: '800' },
-  evidenceAction: { color: colours.moss, fontSize: 8, fontWeight: '900' },
+  confidenceText: { color: colours.inkSoft, fontSize: 10, fontWeight: '600' },
+  evidenceAction: { color: colours.moss, fontSize: 10, fontWeight: '700' },
   evidenceBox: { backgroundColor: colours.surfaceMuted, borderRadius: radius.medium, padding: 12, marginTop: 12 },
-  evidenceLabel: { color: colours.ink, fontSize: 9, fontWeight: '900' },
-  evidenceDetail: { color: colours.inkSoft, fontSize: 9, lineHeight: 14, marginTop: 4 },
-  evidenceCount: { color: colours.moss, fontSize: 7, fontWeight: '900', marginTop: 7 },
+  evidenceLabel: { color: colours.ink, fontSize: 11, fontWeight: '700' },
+  evidenceDetail: { color: colours.inkSoft, fontSize: 11, lineHeight: 17, marginTop: 4 },
+  evidenceCount: { color: colours.moss, fontSize: 9, fontWeight: '700', marginTop: 7 },
   unavailableCard: { backgroundColor: colours.surface, borderWidth: 1, borderColor: colours.line, borderRadius: radius.large, padding: 25, marginTop: 3 },
-  unavailableKicker: { color: colours.coral, fontSize: 8, fontWeight: '900', letterSpacing: 1.2 },
-  unavailableTitle: { color: colours.ink, fontSize: 21, lineHeight: 27, fontWeight: '900', marginTop: 10 },
-  unavailableBody: { color: colours.inkSoft, fontSize: 11, lineHeight: 18, marginTop: 7, maxWidth: 620 },
+  unavailableKicker: { color: colours.coral, fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
+  unavailableTitle: { color: colours.ink, fontSize: 21, lineHeight: 27, fontWeight: '700', marginTop: 10 },
+  unavailableBody: { color: colours.inkSoft, fontSize: 13, lineHeight: 21, marginTop: 7, maxWidth: 620 },
 });

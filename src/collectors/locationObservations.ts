@@ -1,11 +1,14 @@
-import * as Location from 'expo-location';
+import type * as Location from 'expo-location';
 import { RawObservation } from '../data/contracts';
 import { LocationCaptureMethod } from './locationCapture';
+import { stableHash } from '../ontology/utils';
 
 export function locationToObservation(location: Location.LocationObject, captureMethod: LocationCaptureMethod = 'fresh'): RawObservation {
   const observedAt = new Date(location.timestamp).toISOString();
   return {
-    id: `location-${location.timestamp}-${Math.random().toString(36).slice(2, 9)}`,
+    // Native task delivery may repeat a batch after a restart. A real fix gets
+    // one identity; delivery retries do not become new movement evidence.
+    id: `location-${location.timestamp}-${stableHash(JSON.stringify([location.coords.latitude, location.coords.longitude]))}`,
     source: 'location',
     kind: 'location_sample',
     startedAt: observedAt,

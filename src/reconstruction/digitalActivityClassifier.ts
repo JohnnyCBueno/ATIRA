@@ -19,8 +19,8 @@ const categoryDefaults: { category: DigitalActivityCategory; purpose: ActivityPu
   { category: 'creation', purpose: 'work', confidence: 0.78, applications: ['code', 'devenv', 'rider64', 'webstorm64', 'pycharm64', 'idea64', 'excel', 'winword', 'powerpnt', 'figma', 'photoshop', 'illustrator', 'blender', 'autocad', 'notion', 'obsidian', 'powershell', 'pwsh', 'cmd', 'windowsterminal'] },
   { category: 'communication', purpose: 'unknown', confidence: 0.45, applications: ['teams', 'ms-teams', 'slack', 'zoom', 'outlook', 'thunderbird', 'webex'] },
   { category: 'learning', purpose: 'learning', confidence: 0.76, applications: ['anki', 'kindle', 'duolingo'] },
-  { category: 'entertainment', purpose: 'personal', confidence: 0.68, applications: ['spotify', 'vlc', 'steam', 'epicgameslauncher'] },
-  { category: 'browser', purpose: 'unknown', confidence: 0.35, applications: ['chrome', 'msedge', 'firefox', 'brave', 'opera'] },
+  { category: 'entertainment', purpose: 'personal', confidence: 0.68, applications: ['spotify', 'vlc', 'steam', 'epicgameslauncher', 'leagueoflegends', 'leagueclient', 'cs2', 'fortniteclient', 'minecraft'] },
+  { category: 'browser', purpose: 'unknown', confidence: 0.35, applications: ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'safari'] },
 ];
 
 const ignoredApplications = new Set(['atira', 'electron']);
@@ -84,13 +84,18 @@ export function normalizeDigitalDomain(domain: string) {
 function classifyDomainDefault(domain: string): { name: string; category: DigitalActivityCategory; purpose: ActivityPurpose; confidence: number } {
   const defaults: Record<string, { name: string; category: DigitalActivityCategory; purpose: ActivityPurpose; confidence: number }> = {
     'chatgpt.com': { name: 'ChatGPT web', category: 'ai_assistance', purpose: 'unknown', confidence: 0.45 },
+    'gemini.google.com': { name: 'Gemini', category: 'ai_assistance', purpose: 'unknown', confidence: 0.45 },
+    'claude.ai': { name: 'Claude', category: 'ai_assistance', purpose: 'unknown', confidence: 0.45 },
+    'canva.com': { name: 'Canva', category: 'creation', purpose: 'unknown', confidence: 0.6 },
+    'figma.com': { name: 'Figma web', category: 'creation', purpose: 'unknown', confidence: 0.6 },
+    'github.com': { name: 'GitHub', category: 'creation', purpose: 'unknown', confidence: 0.55 },
     'mail.google.com': { name: 'Gmail', category: 'communication', purpose: 'unknown', confidence: 0.55 },
     'docs.google.com': { name: 'Google Docs', category: 'creation', purpose: 'unknown', confidence: 0.6 },
     'sheets.google.com': { name: 'Google Sheets', category: 'creation', purpose: 'unknown', confidence: 0.6 },
     'slides.google.com': { name: 'Google Slides', category: 'creation', purpose: 'unknown', confidence: 0.6 },
     'calendar.google.com': { name: 'Google Calendar', category: 'other', purpose: 'unknown', confidence: 0.45 },
     'netflix.com': { name: 'Netflix', category: 'entertainment', purpose: 'personal', confidence: 0.75 },
-    'youtube.com': { name: 'YouTube', category: 'entertainment', purpose: 'unknown', confidence: 0.5 },
+    'youtube.com': { name: 'YouTube · mixed-use platform', category: 'browser', purpose: 'unknown', confidence: 0.4 },
     'open.spotify.com': { name: 'Spotify web', category: 'entertainment', purpose: 'personal', confidence: 0.7 },
   };
   return defaults[domain] ?? {

@@ -44,6 +44,8 @@ export function normalizeDigitalSessions(
   const deviceById = new Map(devices.map((device) => [device.id, device]));
   const candidates = observations.flatMap((observation): Candidate[] => {
     if (!['desktop_foreground', 'app_foreground', 'browser_foreground'].includes(observation.kind)) return [];
+    if (observation.payload.dataResidency === 'report_extension_only') return [];
+    if (['daily_aggregate', 'hourly_aggregate', 'unknown'].includes(String(observation.payload.temporalPrecision))) return [];
     if (String(observation.payload.activityState ?? 'active') !== 'active') return [];
     const started = Date.parse(observation.startedAt);
     const ended = Date.parse(observation.endedAt ?? observation.capturedAt);
@@ -86,8 +88,9 @@ export function normalizeDigitalSessions(
   });
 
   const coalescedBrowser = coalesceBrowserCandidates(candidates.filter((item) => item.browserContext));
+  const coalescedNative = coalesceBrowserCandidates(candidates.filter((item) => !item.browserContext));
   const meaningfulCandidates = [
-    ...candidates.filter((item) => !item.browserContext && item.durationSeconds >= 60),
+    ...coalescedNative.filter((item) => item.durationSeconds >= 60),
     ...coalescedBrowser.filter((item) => item.durationSeconds >= 60),
   ];
   const browserIntervals = meaningfulCandidates.filter((item) => item.browserContext);
@@ -117,7 +120,10 @@ export function isUnverifiedOvernightForeground(
   if (!['desktop_foreground', 'app_foreground'].includes(observation.kind)) return false;
   if (String(observation.payload.activityState ?? 'active') !== 'active') return false;
   if (durationSeconds < UNVERIFIED_OVERNIGHT_FOREGROUND_SECONDS) return false;
-  return localDayId(startedAt) !== localDayId(endedAt);
+  // Duration or crossing midnight alone cannot distinguish gaming from a stale
+  // foreground window. Dense sampling can; sparse legacy intervals cannot.
+  const samples = typeof observation.payload.sampleCount === 'number' ? observation.payload.sampleCount : 0;
+  return samples < Math.ceil(durationSeconds / 30);
 }
 
 function numericSeconds(value: unknown, maximum: number) {
@@ -139,7 +145,7 @@ function withoutInternalFields(candidate: Candidate): NormalizedDigitalSession {
 }
 
 function isBrowserApplication(applicationId: string) {
-  return ['chrome', 'msedge', 'firefox', 'brave', 'opera'].includes(applicationId);
+  return ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'safari'].includes(applicationId);
 }
 
 function coalesceBrowserCandidates(candidates: Candidate[]) {
@@ -148,11 +154,14 @@ function coalesceBrowserCandidates(candidates: Candidate[]) {
   for (const candidate of sorted) {
     const current = runs.at(-1);
     const gap = current ? Date.parse(candidate.startedAt) - Date.parse(current.endedAt) : Number.POSITIVE_INFINITY;
-    if (current && current.deviceId === candidate.deviceId && current.nativeApplicationId === candidate.nativeApplicationId && current.applicationId === candidate.applicationId && gap <= 5_000) {
+    if (current && current.deviceId === candidate.deviceId && current.nativeApplicationId === candidate.nativeApplicationId && current.applicationId === candidate.applicationId && current.purpose === candidate.purpose && gap >= 0 && gap <= 1_000) {
       const end = Math.max(Date.parse(current.endedAt), Date.parse(candidate.endedAt));
       current.endedAt = new Date(end).toISOString();
       current.durationSeconds = Math.round((end - Date.parse(current.startedAt)) / 1000);
       current.observationIds.push(...candidate.observationIds);
+      current.interactiveSeconds += candidate.interactiveSeconds;
+      current.passiveSeconds += candidate.passiveSeconds;
+      current.unclassifiedEngagementSeconds += candidate.unclassifiedEngagementSeconds;
       continue;
     }
     runs.push({ ...candidate, observationIds: [...candidate.observationIds] });
@@ -185,7 +194,33 @@ function subtractIntervals(start: number, end: number, intervals: readonly (read
   return fragments;
 }
 
-function localDayId(timestamp: number) {
-  const date = new Date(timestamp);
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+/** Clip an interval and proportion its aggregate interaction evidence. */
+export function clipDigitalSession<T extends NormalizedDigitalSession>(session: T, start: number, end: number): T | null {
+  const originalStart = Date.parse(session.startedAt);
+  const originalEnd = Date.parse(session.endedAt);
+  const clippedStart = Math.max(start, originalStart);
+  const clippedEnd = Math.min(end, originalEnd);
+  if (clippedEnd <= clippedStart) return null;
+  return {
+    ...scaleEngagement(session, (clippedEnd - clippedStart) / (originalEnd - originalStart)),
+    startedAt: new Date(clippedStart).toISOString(),
+    endedAt: new Date(clippedEnd).toISOString(),
+    durationSeconds: (clippedEnd - clippedStart) / 1000,
+  };
+}
+
+/** Use calendar boundaries, not fixed 24-hour increments (DST-safe). */
+export function splitDigitalSessionByDay<T extends NormalizedDigitalSession>(session: T): T[] {
+  const result: T[] = [];
+  let cursor = Date.parse(session.startedAt);
+  const end = Date.parse(session.endedAt);
+  while (cursor < end) {
+    const boundary = new Date(cursor);
+    boundary.setHours(24, 0, 0, 0);
+    const next = Math.min(end, boundary.getTime());
+    const fragment = clipDigitalSession(session, cursor, next);
+    if (fragment) result.push(fragment);
+    cursor = next;
+  }
+  return result;
 }

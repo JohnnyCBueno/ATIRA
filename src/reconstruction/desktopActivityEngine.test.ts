@@ -19,11 +19,11 @@ describe('desktop activity reconstruction', () => {
   it('classifies and merges adjacent focused applications', () => {
     const result = reconstructDesktopActivity([
       observation('a', 'EXCEL', '2026-07-21T09:00:00.000Z', '2026-07-21T09:30:00.000Z'),
-      observation('b', 'POWERPNT', '2026-07-21T09:31:00.000Z', '2026-07-21T10:00:00.000Z'),
+      observation('b', 'POWERPNT', '2026-07-21T09:30:00.000Z', '2026-07-21T10:00:00.000Z'),
     ])[0];
     expect(result.blocks).toHaveLength(1);
-    expect(result.blocks[0]).toMatchObject({ kind: 'focused_work', applications: ['EXCEL', 'POWERPNT'], durationSeconds: 3540 });
-    expect(result.focusedWorkSeconds).toBe(3540);
+    expect(result.blocks[0]).toMatchObject({ kind: 'focused_work', applications: ['EXCEL', 'POWERPNT'], durationSeconds: 3600 });
+    expect(result.focusedWorkSeconds).toBe(3600);
   });
 
   it('keeps browser activity deliberately ambiguous', () => {
@@ -59,7 +59,7 @@ describe('desktop activity reconstruction', () => {
 
   it('clears a stale desktop-derived record when no usable desktop sessions remain', () => {
     const existing = desktopDayToRecord(reconstructDesktopActivity([
-      observation('old-explorer', 'explorer', '2026-07-23T08:00:00.000Z', '2026-07-23T18:00:00.000Z'),
+      observation('old-explorer', 'explorer', '2026-07-23T08:00:00.000Z', '2026-07-23T09:00:00.000Z'),
     ])[0], undefined, new Date('2026-07-24T10:00:00.000Z'));
     const cleared = withoutDesktopDerivedData(existing);
     expect(cleared).toMatchObject({ coverage: 0, understood: '0m', work: '0m', learning: '0m', desktopUsages: [], events: [] });

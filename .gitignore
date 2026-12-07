@@ -47,3 +47,5 @@ outputs/
 # ATIRA desktop companion runtime data
 /desktop/data/
 /out/
+/tmp/
+*.atira-sync

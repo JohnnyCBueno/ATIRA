@@ -3,9 +3,13 @@ import { createHash } from 'node:crypto';
 export class DesktopSessionizer {
   #current = null;
   #observationNamespace;
+  #maximumGapSeconds;
+  #checkpointSeconds;
 
-  constructor({ observationNamespace = 'unregistered-device' } = {}) {
+  constructor({ observationNamespace = 'unregistered-device', maximumGapSeconds = 30, checkpointSeconds = 60 } = {}) {
     this.#observationNamespace = observationNamespace;
+    this.#maximumGapSeconds = maximumGapSeconds;
+    this.#checkpointSeconds = checkpointSeconds;
   }
 
   push(sample) {
@@ -14,8 +18,19 @@ export class DesktopSessionizer {
       this.#current = startSession(normalized);
       return null;
     }
+    const gapSeconds = (Date.parse(normalized.capturedAt) - Date.parse(this.#current.lastSampleAt)) / 1000;
+    if (gapSeconds <= 0) return null; // Ignore duplicate/out-of-order sampler responses.
+    if (gapSeconds > this.#maximumGapSeconds) {
+      // A suspended computer or stalled sampler is not evidence of foreground use.
+      const completed = toObservation(this.#current, this.#current.lastSampleAt, this.#observationNamespace);
+      completed.payload.followingUnobservedSeconds = gapSeconds;
+      completed.capturedAt = normalized.capturedAt;
+      this.#current = startSession(normalized);
+      return completed;
+    }
     accrueEngagement(this.#current, normalized);
-    if (sessionKey(normalized) === this.#current.key) {
+    const checkpointDue = (Date.parse(normalized.capturedAt) - Date.parse(this.#current.startedAt)) / 1000 >= this.#checkpointSeconds;
+    if (sessionKey(normalized) === this.#current.key && !checkpointDue) {
       this.#current.lastSampleAt = normalized.capturedAt;
       this.#current.sampleCount += 1;
       this.#current.maximumIdleSeconds = Math.max(this.#current.maximumIdleSeconds, normalized.idleSeconds);
@@ -29,12 +44,8 @@ export class DesktopSessionizer {
 
   flush(endedAt = new Date().toISOString()) {
     if (!this.#current) return null;
-    accrueEngagement(this.#current, {
-      capturedAt: new Date(endedAt).toISOString(),
-      state: this.#current.state,
-      idleSeconds: this.#current.maximumIdleSeconds,
-    });
-    const completed = toObservation(this.#current, endedAt, this.#observationNamespace);
+    // Shutdown time is not an observation. Only persist time supported by samples.
+    const completed = toObservation(this.#current, this.#current.lastSampleAt, this.#observationNamespace);
     this.#current = null;
     return completed;
   }
@@ -54,7 +65,7 @@ export class DesktopSessionizer {
 
 function normalizeSample(sample) {
   const capturedAt = new Date(sample?.capturedAt).toISOString();
-  const state = ['active', 'idle', 'locked'].includes(sample?.state) ? sample.state : 'idle';
+  const state = ['active', 'idle', 'locked', 'unknown'].includes(sample?.state) ? sample.state : 'unknown';
   return {
     capturedAt,
     state,
@@ -77,11 +88,12 @@ function startSession(sample) {
     sampleCount: 1,
     maximumIdleSeconds: sample.idleSeconds,
     lastEngagementState: engagementState(sample),
-    engagementSeconds: { interactive: 0, passive: 0, away: 0, locked: 0 },
+    engagementSeconds: { interactive: 0, passive: 0, away: 0, locked: 0, unknown: 0 },
   };
 }
 
 function engagementState(sample) {
+  if (sample.state === 'unknown') return 'unknown';
   if (sample.state === 'locked') return 'locked';
   if (sample.state === 'idle') return 'away';
   return sample.idleSeconds < 15 ? 'interactive' : 'passive';
@@ -117,19 +129,22 @@ function toObservation(session, endedAtInput, observationNamespace) {
     startedAt: session.startedAt,
     endedAt,
     capturedAt: endedAt,
-    quality: session.sampleCount > 1 ? 0.96 : 0.72,
+    quality: session.state === 'unknown' ? 0 : session.sampleCount > 1 ? 0.96 : 0.72,
     payload: {
       application: session.application,
       activityState: session.state,
       processId: session.processId,
       durationSeconds,
       sampleCount: session.sampleCount,
+      sampleContinuity: 'verified',
+      followingUnobservedSeconds: 0,
       maximumIdleSeconds: session.maximumIdleSeconds,
       engagementState: dominantEngagement(session.engagementSeconds),
       interactiveSeconds: session.engagementSeconds.interactive,
       passiveSeconds: session.engagementSeconds.passive,
       awaySeconds: session.engagementSeconds.away,
       lockedSeconds: session.engagementSeconds.locked,
+      unknownSeconds: session.engagementSeconds.unknown,
       windowTitle: session.windowTitle,
       windowTitleCaptured: session.windowTitle !== null,
       platform: 'windows',

@@ -5,6 +5,11 @@ import { assessCollectorHealth } from './collectorHealth';
 const now = '2026-07-23T12:00:00.000Z';
 
 describe('collector health', () => {
+  it('does not treat invalid or far-future heartbeat timestamps as healthy', () => {
+    for (const updatedAt of ['', 'invalid', '2026-07-24T12:00:00Z']) {
+      expect(assessCollectorHealth(status({ operationalState: 'collecting', updatedAt }), now).state).toBe('unknown');
+    }
+  });
   it('reports a fresh running desktop collector as healthy', () => {
     const result = assessCollectorHealth(status({ operationalState: 'collecting', updatedAt: '2026-07-23T11:59:30.000Z' }), now);
     expect(result).toMatchObject({ state: 'healthy', operationalState: 'collecting', staleAfterSeconds: 240, ageSeconds: 30 });

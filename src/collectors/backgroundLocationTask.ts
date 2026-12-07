@@ -2,7 +2,8 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { getTimelineRepository } from '../data/timelineRepository';
-import { locationToObservation } from './locationObservations';
+import { processAdaptiveLocationBatch } from './adaptiveLocationRuntime';
+import { applyAdaptiveLocationDecision } from './adaptiveLocationOptions';
 import { ATIRA_BACKGROUND_LOCATION_TASK } from './locationTaskName';
 
 interface BackgroundLocationData {
@@ -19,7 +20,7 @@ if (Platform.OS !== 'web') {
         await repository.upsertCollectorStatus({
           source: 'location',
           state: 'temporarily_unavailable',
-          detail: error.message,
+          detail: 'The operating system reported a background location error. Collection needs checking on this device.',
           operationalState: 'offline',
           expectedHeartbeatSeconds: 900,
           backfillState: 'not_supported',
@@ -27,20 +28,7 @@ if (Platform.OS !== 'web') {
         });
         return;
       }
-      const observations = data?.locations.map((location) => locationToObservation(location)) ?? [];
-      if (observations.length === 0) return;
-      await repository.appendObservations(observations);
-      await repository.upsertCollectorStatus({
-        source: 'location',
-        state: 'available_full',
-        detail: `Background collector stored ${observations.length} new sample${observations.length === 1 ? '' : 's'}.`,
-        lastObservedAt: observations[observations.length - 1].startedAt,
-        lastSyncedAt: now,
-        operationalState: 'collecting',
-        expectedHeartbeatSeconds: 900,
-        backfillState: 'not_supported',
-        updatedAt: now,
-      });
+      await processAdaptiveLocationBatch(data?.locations ?? [], { repository, apply: applyAdaptiveLocationDecision, now: new Date(now) });
     } catch {
       // Never log raw background payloads or database errors that may contain
       // sensitive values. This marker is enough for a connected-device console.

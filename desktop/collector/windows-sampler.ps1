@@ -41,7 +41,8 @@ public static class AtiraDesktopNative {
   public static uint GetIdleMilliseconds() {
     LASTINPUTINFO info = new LASTINPUTINFO();
     info.cbSize = (uint)Marshal.SizeOf(info);
-    if (!GetLastInputInfo(ref info)) return 0;
+    // A failed sensor read is unknown, never proof of recent human input.
+    if (!GetLastInputInfo(ref info)) return uint.MaxValue;
     return unchecked((uint)Environment.TickCount - info.dwTime);
   }
 
@@ -62,7 +63,8 @@ while ($MaxSamples -le 0 -or $sampleCount -lt $MaxSamples) {
   $capturedAt = [DateTime]::UtcNow.ToString('o')
   $idleSeconds = [Math]::Round([AtiraDesktopNative]::GetIdleMilliseconds() / 1000.0, 1)
   $locked = [AtiraDesktopNative]::IsWorkstationLocked()
-  $state = if ($locked) { 'locked' } elseif ($idleSeconds -ge $IdleThresholdSeconds) { 'idle' } else { 'active' }
+  $inputUnavailable = $idleSeconds -ge ([uint32]::MaxValue / 1000.0 - 1)
+  $state = if ($locked) { 'locked' } elseif ($inputUnavailable) { 'unknown' } elseif ($idleSeconds -ge $IdleThresholdSeconds) { 'idle' } else { 'active' }
   $processName = $null
   $foregroundProcessId = $null
   $windowTitle = $null

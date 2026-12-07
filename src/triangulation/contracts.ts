@@ -1,4 +1,5 @@
 import { EvidenceSource, InsightMaturity } from '../domain/types';
+import type { DataResidency, TemporalPrecision, TransferPolicy } from '../ontology/contracts';
 
 export type EvidenceRole = 'observed' | 'declared' | 'derived' | 'confirmed';
 
@@ -45,6 +46,9 @@ export interface NormalizedEvidence {
   observationIds: string[];
   lineageSources: EvidenceSource[];
   independenceKeys: string[];
+  residency: DataResidency;
+  transferPolicy: TransferPolicy;
+  temporalPrecision: TemporalPrecision;
 }
 
 export type CoverageWindowState = 'observed' | 'partial' | 'missing' | 'paused' | 'unavailable';

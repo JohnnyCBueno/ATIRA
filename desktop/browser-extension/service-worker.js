@@ -48,12 +48,16 @@ async function refresh(checkpoint) {
   const context = await activeContext();
   const stored = await chrome.storage.local.get(['currentSession']);
   const current = stored.currentSession ?? null;
-  const changed = !context || !current || context.domain !== current.domain || context.audible !== current.audible;
-  if (current && (changed || checkpoint)) await closeSession(current, now);
+  const lastConfirmed = current?.lastConfirmedAt ?? current?.startedAt;
+  const stale = current && Date.parse(now) - Date.parse(lastConfirmed) > 90_000;
+  const changed = stale || !context || !current || context.domain !== current.domain || context.audible !== current.audible;
+  if (current && (changed || checkpoint)) await closeSession(current, stale ? lastConfirmed : now);
   if (context && (changed || checkpoint || !current)) {
-    await chrome.storage.local.set({ currentSession: { ...context, startedAt: now } });
+    await chrome.storage.local.set({ currentSession: { ...context, startedAt: now, lastConfirmedAt: now } });
   } else if (!context && current) {
     await chrome.storage.local.remove(['currentSession']);
+  } else if (current && context) {
+    await chrome.storage.local.set({ currentSession: { ...current, lastConfirmedAt: now } });
   }
   await uploadQueue();
 }

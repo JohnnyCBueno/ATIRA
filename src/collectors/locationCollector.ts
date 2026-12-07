@@ -1,10 +1,13 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { CollectorStatus, TimelineRepository } from '../data/contracts';
 import { captureFreshThenCached, LocationCaptureUnavailableError } from './locationCapture';
 import { locationToObservation } from './locationObservations';
 import { ATIRA_BACKGROUND_LOCATION_TASK } from './locationTaskName';
+import { initialAdaptiveLocationDecision } from './adaptiveLocationPolicy';
+import { adaptiveLocationOptions } from './adaptiveLocationOptions';
+import { captureBoundedLocationWatch } from './boundedLocationWatch';
 
 const FRESH_LOCATION_TIMEOUT_MS = 12_000;
 const MAX_CACHED_LOCATION_AGE_MS = 5 * 60 * 1000;
@@ -25,7 +28,7 @@ export async function inspectLocationCollector(): Promise<CollectorStatus> {
     return {
       source: 'location',
       state: 'available_full',
-      detail: 'Background location collection is registered and running.',
+      detail: 'Background location is registered; actual sample delivery must be checked separately.',
       operationalState: 'collecting',
       expectedHeartbeatSeconds: 900,
       backfillState: 'not_supported',
@@ -60,7 +63,19 @@ export async function captureCurrentLocation(repository: TimelineRepository): Pr
 
   try {
     const capture = await captureFreshThenCached({
-      getFresh: () => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      getFresh: () => captureBoundedLocationWatch<Location.LocationObject>({
+        start: (onValue, onError) => Location.watchPositionAsync({ accuracy: Location.Accuracy.High, distanceInterval: 0 }, onValue, onError),
+        accept: (value) => Number.isFinite(value.timestamp) && value.timestamp <= Date.now() && Date.now() - value.timestamp <= 60_000
+          && value.coords.accuracy !== null && value.coords.accuracy >= 0 && value.coords.accuracy <= 100
+          && Number.isFinite(value.coords.latitude) && Math.abs(value.coords.latitude) <= 90
+          && Number.isFinite(value.coords.longitude) && Math.abs(value.coords.longitude) <= 180,
+        onCancel: (cancel) => {
+          const handle = AppState.addEventListener('change', (state) => { if (state !== 'active') cancel(); });
+          if (Platform.OS !== 'web' && AppState.currentState !== 'active') cancel();
+          return handle;
+        },
+        timeoutMs: FRESH_LOCATION_TIMEOUT_MS,
+      }),
       getCached: () => Location.getLastKnownPositionAsync({
         maxAge: MAX_CACHED_LOCATION_AGE_MS,
         requiredAccuracy: MAX_CACHED_LOCATION_ACCURACY_METRES,
@@ -123,23 +138,11 @@ export async function startBackgroundLocation(repository: TimelineRepository): P
   const background = await Location.requestBackgroundPermissionsAsync();
   if (background.status !== 'granted') return captureDeniedBackgroundStatus(repository, background.canAskAgain);
 
-  await Location.startLocationUpdatesAsync(ATIRA_BACKGROUND_LOCATION_TASK, {
-    accuracy: Location.Accuracy.Balanced,
-    distanceInterval: 50,
-    deferredUpdatesDistance: 200,
-    deferredUpdatesInterval: 5 * 60 * 1000,
-    pausesUpdatesAutomatically: false,
-    showsBackgroundLocationIndicator: true,
-    foregroundService: {
-      notificationTitle: 'ATIRA is remembering your day',
-      notificationBody: 'Location is processed into places and journeys on this device.',
-      notificationColor: '#176B5B',
-    },
-  });
+  await Location.startLocationUpdatesAsync(ATIRA_BACKGROUND_LOCATION_TASK, adaptiveLocationOptions(initialAdaptiveLocationDecision()));
   const status: CollectorStatus = {
     source: 'location',
     state: 'available_full',
-    detail: 'Background location collection is running.',
+    detail: 'Adaptive background location is registered. Actual delivery is controlled by the operating system.',
     operationalState: 'collecting',
     expectedHeartbeatSeconds: 900,
     backfillState: 'not_supported',

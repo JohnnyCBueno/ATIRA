@@ -95,6 +95,8 @@ export interface DigitalAuditDay {
   dayId: string;
   observed: boolean;
   totalSeconds: number;
+  interactiveSeconds: number;
+  passiveSeconds: number;
   categories: { category: DigitalActivityCategory; durationSeconds: number }[];
   purposes: { purpose: ActivityPurpose; durationSeconds: number }[];
 }
@@ -151,6 +153,8 @@ export interface DigitalInsight {
 }
 
 export interface DigitalAudit {
+  elapsedSeconds?: number;
+  simultaneousDeviceSeconds?: number;
   range: DigitalAuditRange;
   startedAt: string;
   endedAt: string;
@@ -165,6 +169,7 @@ export interface DigitalAudit {
   applications: DigitalAuditApplication[];
   days: DigitalAuditDay[];
   hours: DigitalAuditHour[];
+  dayHours: { dayId: string; weekday: number; hour: number; totalSeconds: number; workSeconds: number }[];
   categories: { category: DigitalActivityCategory; durationSeconds: number }[];
   purposes: { purpose: ActivityPurpose; durationSeconds: number }[];
   devices: { deviceId: string; deviceLabel: string; durationSeconds: number }[];

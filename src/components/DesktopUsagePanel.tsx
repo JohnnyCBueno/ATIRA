@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { DesktopUsageApplication, DesktopUsageSummary, DigitalActivityCategory } from '../domain/types';
-import { colours, radius } from '../theme';
+import { colours, radius, createAppStyles } from '../theme';
 import { buildDisplayTwoHourBuckets, groupApplicationsForDisplay } from '../reconstruction/digitalActivityPresentation';
+import { PurposeContextEditor, PurposeContextProps } from './PurposeContextEditor';
 
 const categoryMeta: Record<DigitalActivityCategory, { label: string; colour: string; soft: string }> = {
   creation: { label: 'Creation', colour: colours.moss, soft: colours.mossSoft },
@@ -14,11 +15,11 @@ const categoryMeta: Record<DigitalActivityCategory, { label: string; colour: str
   other: { label: 'Other', colour: '#7D8985', soft: colours.surfaceMuted },
 };
 
-interface Props {
+interface Props extends PurposeContextProps {
   usage: DesktopUsageSummary;
 }
 
-export function DesktopUsagePanel({ usage }: Props) {
+export function DesktopUsagePanel({ usage, rules, onSavePurpose }: Props) {
   const [expandedApplicationId, setExpandedApplicationId] = useState<string | null>(null);
   const displayApplications = useMemo(() => groupApplicationsForDisplay(usage.applications), [usage.applications]);
   const visibleApplications = useMemo(() => displayApplications.map((item) => item.application), [displayApplications]);
@@ -34,7 +35,7 @@ export function DesktopUsagePanel({ usage }: Props) {
         <View>
           <Text style={styles.eyebrow}>DIGITAL ACTIVITY · {usage.platform.toUpperCase()}</Text>
           <Text style={styles.total}>{formatDuration(visibleTotalSeconds)}</Text>
-          <Text style={styles.totalLabel}>explained foreground use</Text>
+          <Text style={styles.totalLabel}>of explained app and website activity</Text>
         </View>
         <View style={styles.deviceIdentity}>
           <Text style={styles.deviceIdentityKicker}>DEVICE</Text>
@@ -77,8 +78,8 @@ export function DesktopUsagePanel({ usage }: Props) {
       </View>
 
       <View style={styles.listHeader}>
-        <View><Text style={styles.listTitle}>Most used</Text><Text style={styles.listSubtitle}>{displayApplications.length} intentional application{displayApplications.length === 1 ? '' : 's'} detected</Text></View>
-        <Text style={styles.listHint}>SELECT FOR TIMES</Text>
+        <View><Text style={styles.listTitle}>Where your time went</Text><Text style={styles.listSubtitle}>{displayApplications.length} application{displayApplications.length === 1 ? '' : 's'} detected</Text></View>
+        <Text style={styles.listHint}>EXPLORE ACTIVITY</Text>
       </View>
       <View style={styles.appList}>
         {displayApplications.map(({ application, browserSites }, index) => {
@@ -94,13 +95,14 @@ export function DesktopUsagePanel({ usage }: Props) {
                 onPress={() => setExpandedApplicationId(expanded ? null : application.applicationId)}
               />
               {expanded ? browserSites.length > 0
-                ? <BrowserBreakdown browserName={application.applicationName} sites={browserSites} />
-                : <ApplicationSessions application={application} /> : null}
+                ? <BrowserBreakdown browserName={application.applicationName} sites={browserSites} rules={rules} onSavePurpose={onSavePurpose} />
+                : <ApplicationSessions application={application} rules={rules} onSavePurpose={onSavePurpose} /> : null}
             </View>
           );
         })}
       </View>
-      <Text style={styles.auditNote}>Shorter than one minute, ATIRA itself, Electron, idle time and lock-screen time stay out of this audit. They remain local evidence only when they may help a later multi-source inference.</Text>
+      <Text style={styles.auditNote}>Based on observed foreground activity. Idle time and sessions under one minute are excluded.</Text>
+      {usage.totalSeconds - visibleTotalSeconds >= 1 && <Text style={styles.auditNote}>The day readout also includes {formatDuration(usage.totalSeconds - visibleTotalSeconds)} of browser use without a website destination. It is not assigned a purpose here.</Text>}
     </View>
   );
 }
@@ -133,7 +135,7 @@ function ApplicationRow({ application, maximumSeconds, expanded, isLast, detail,
   );
 }
 
-function BrowserBreakdown({ browserName, sites }: { browserName: string; sites: DesktopUsageApplication[] }) {
+function BrowserBreakdown({ browserName, sites, rules, onSavePurpose }: { browserName: string; sites: DesktopUsageApplication[] } & PurposeContextProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const items = [...sites].sort((a, b) => b.durationSeconds - a.durationSeconds);
   return (
@@ -150,7 +152,7 @@ function BrowserBreakdown({ browserName, sites }: { browserName: string; sites: 
               <Text style={styles.domainDuration}>{formatDuration(item.durationSeconds)}</Text>
               <Text style={styles.domainChevron}>{expanded ? '⌃' : '›'}</Text>
             </Pressable>
-            {expanded ? <ApplicationSessions application={item} /> : null}
+            {expanded ? <ApplicationSessions application={item} rules={rules} onSavePurpose={onSavePurpose} /> : null}
           </View>
         );
       })}
@@ -158,7 +160,7 @@ function BrowserBreakdown({ browserName, sites }: { browserName: string; sites: 
   );
 }
 
-function ApplicationSessions({ application }: { application: DesktopUsageApplication }) {
+function ApplicationSessions({ application, rules, onSavePurpose }: { application: DesktopUsageApplication } & PurposeContextProps) {
   return (
     <View style={styles.sessions}>
       <Text style={styles.sessionsHeading}>WHEN YOU USED IT</Text>
@@ -170,6 +172,7 @@ function ApplicationSessions({ application }: { application: DesktopUsageApplica
           <Text style={styles.sessionDuration}>{formatDuration(session.durationSeconds)}</Text>
         </View>
       ))}
+      <PurposeContextEditor key={`${application.deviceId}:${application.applicationId}`} deviceId={application.deviceId} applicationId={application.applicationId.replace(/:unclassified$/, '')} name={application.applicationName} rules={rules} onSavePurpose={onSavePurpose} />
     </View>
   );
 }
@@ -194,43 +197,43 @@ function formatClock(timestamp: string) {
   return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-const styles = StyleSheet.create({
+const styles = createAppStyles({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 27, marginBottom: 12 },
-  eyebrow: { color: colours.moss, fontSize: 8, fontWeight: '900', letterSpacing: 1.1 },
-  total: { color: colours.ink, fontSize: 28, lineHeight: 32, fontWeight: '900', letterSpacing: -0.7, marginTop: 4 },
-  totalLabel: { color: colours.inkSoft, fontSize: 9, marginTop: 2 },
+  eyebrow: { color: colours.moss, fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
+  total: { color: colours.ink, fontSize: 28, lineHeight: 32, fontWeight: '700', letterSpacing: -0.7, marginTop: 4 },
+  totalLabel: { color: colours.inkSoft, fontSize: 11, marginTop: 2 },
   deviceIdentity: { maxWidth: 155, alignItems: 'flex-end', backgroundColor: colours.mossSoft, borderRadius: radius.medium, paddingHorizontal: 11, paddingVertical: 8 },
-  deviceIdentityKicker: { color: colours.moss, fontSize: 6, fontWeight: '900', letterSpacing: 0.8 },
-  deviceIdentityLabel: { color: colours.ink, fontSize: 10, fontWeight: '900', marginTop: 2 },
-  deviceIdentityRule: { color: colours.inkSoft, fontSize: 7, marginTop: 2 },
+  deviceIdentityKicker: { color: colours.moss, fontSize: 8, fontWeight: '700', letterSpacing: 0.8 },
+  deviceIdentityLabel: { color: colours.ink, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  deviceIdentityRule: { color: colours.inkSoft, fontSize: 9, marginTop: 2 },
   chartCard: { backgroundColor: colours.surface, borderRadius: radius.large, borderWidth: 1, borderColor: colours.line, padding: 16 },
   chartLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, minHeight: 26 },
   legendItem: { flexDirection: 'row', alignItems: 'center' },
   legendDot: { width: 7, height: 7, borderRadius: 4, marginRight: 5 },
-  legendLabel: { color: colours.inkSoft, fontSize: 8, fontWeight: '700', marginRight: 5 },
-  legendValue: { color: colours.ink, fontSize: 8, fontWeight: '900' },
+  legendLabel: { color: colours.inkSoft, fontSize: 10, fontWeight: '700', marginRight: 5 },
+  legendValue: { color: colours.ink, fontSize: 10, fontWeight: '700' },
   chartPlot: { height: 142, flexDirection: 'row', alignItems: 'flex-end', gap: 5, borderBottomWidth: 1, borderBottomColor: colours.line, paddingTop: 12 },
   barColumn: { flex: 1, height: '100%', justifyContent: 'flex-end', alignItems: 'center' },
   barTrack: { flex: 1, width: '65%', minWidth: 6, justifyContent: 'flex-end', overflow: 'hidden', borderRadius: 5, backgroundColor: colours.surfaceMuted },
   barStack: { width: '100%', minHeight: 1, flexDirection: 'column-reverse', borderRadius: 5, overflow: 'hidden' },
-  hourLabel: { color: colours.inkSoft, fontSize: 7, fontWeight: '700', marginTop: 6, height: 10 },
+  hourLabel: { color: colours.inkSoft, fontSize: 11, fontWeight: '500', marginTop: 6, height: 18 },
   chartCaptionRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 9 },
-  chartCaption: { color: colours.inkSoft, fontSize: 8 },
+  chartCaption: { color: colours.inkSoft, fontSize: 10 },
   listHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 24, marginBottom: 10 },
-  listTitle: { color: colours.ink, fontSize: 18, fontWeight: '900', letterSpacing: -0.4 },
-  listSubtitle: { color: colours.inkSoft, fontSize: 9, marginTop: 3 },
-  listHint: { color: colours.moss, fontSize: 7, fontWeight: '900', letterSpacing: 0.6 },
+  listTitle: { color: colours.ink, fontSize: 18, fontWeight: '700', letterSpacing: -0.4 },
+  listSubtitle: { color: colours.inkSoft, fontSize: 11, marginTop: 3 },
+  listHint: { color: colours.moss, fontSize: 9, fontWeight: '700', letterSpacing: 0.6 },
   appList: { backgroundColor: colours.surface, borderRadius: radius.large, borderWidth: 1, borderColor: colours.line, paddingHorizontal: 14, overflow: 'hidden' },
   appRow: { minHeight: 82, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EEEAE3', paddingVertical: 12 },
   appRowLast: { borderBottomWidth: 0 },
   appRowPressed: { opacity: 0.68 },
   appIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', marginRight: 11 },
-  appIconText: { fontSize: 15, fontWeight: '900' },
+  appIconText: { fontSize: 15, fontWeight: '700' },
   appCopy: { flex: 1 },
   appNameRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  appName: { color: colours.ink, fontSize: 12, fontWeight: '900' },
-  appDuration: { color: colours.ink, fontSize: 11, fontWeight: '900' },
-  appCategory: { color: colours.inkSoft, fontSize: 8, marginTop: 3 },
+  appName: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  appDuration: { color: colours.ink, fontSize: 13, fontWeight: '700' },
+  appCategory: { color: colours.inkSoft, fontSize: 10, marginTop: 3 },
   appBarTrack: { height: 4, borderRadius: 2, backgroundColor: colours.surfaceMuted, overflow: 'hidden', marginTop: 8 },
   appBarFill: { height: '100%', borderRadius: 2 },
   chevron: { color: colours.inkSoft, fontSize: 20, width: 22, textAlign: 'right', marginLeft: 8 },
@@ -238,17 +241,17 @@ const styles = StyleSheet.create({
   browserBreakdown: { backgroundColor: '#F7F4ED', marginHorizontal: -14, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colours.line },
   domainRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: colours.line, paddingVertical: 9 },
   domainIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  domainIconText: { fontSize: 11, fontWeight: '900' },
+  domainIconText: { fontSize: 13, fontWeight: '700' },
   domainCopy: { flex: 1 },
-  domainName: { color: colours.ink, fontSize: 10, fontWeight: '900' },
-  domainCategory: { color: colours.inkSoft, fontSize: 7, marginTop: 2 },
-  domainDuration: { color: colours.ink, fontSize: 9, fontWeight: '900' },
+  domainName: { color: colours.ink, fontSize: 12, fontWeight: '700' },
+  domainCategory: { color: colours.inkSoft, fontSize: 9, marginTop: 2 },
+  domainDuration: { color: colours.ink, fontSize: 11, fontWeight: '700' },
   domainChevron: { color: colours.inkSoft, fontSize: 16, width: 18, textAlign: 'right', marginLeft: 6 },
-  sessionsHeading: { color: colours.inkSoft, fontSize: 7, fontWeight: '900', letterSpacing: 0.8, marginBottom: 8 },
+  sessionsHeading: { color: colours.inkSoft, fontSize: 9, fontWeight: '700', letterSpacing: 0.8, marginBottom: 8 },
   sessionRow: { minHeight: 30, flexDirection: 'row', alignItems: 'center' },
   sessionDot: { width: 6, height: 6, borderRadius: 3, marginRight: 8 },
-  sessionTime: { color: colours.ink, fontSize: 9, fontWeight: '800' },
+  sessionTime: { color: colours.ink, fontSize: 11, fontWeight: '600' },
   sessionLine: { flex: 1, height: 1, backgroundColor: colours.line, marginHorizontal: 9 },
-  sessionDuration: { color: colours.inkSoft, fontSize: 9, fontWeight: '800' },
-  auditNote: { color: colours.inkSoft, fontSize: 8, lineHeight: 13, marginTop: 10, paddingHorizontal: 4 },
+  sessionDuration: { color: colours.inkSoft, fontSize: 11, fontWeight: '600' },
+  auditNote: { color: colours.inkSoft, fontSize: 10, lineHeight: 16, marginTop: 10, paddingHorizontal: 4 },
 });

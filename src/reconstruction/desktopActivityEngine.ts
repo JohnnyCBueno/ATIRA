@@ -1,6 +1,6 @@
 import { DeviceRecord, RawObservation } from '../data/contracts';
 import { ActivityPurpose, ClassificationProvenance, DayRecord, DesktopUsageHour, DesktopUsageSummary, DeviceClass, DevicePlatform, DigitalActivityCategory, DigitalActivityRule, EventCategory, TimelineEvent } from '../domain/types';
-import { normalizeDigitalSessions } from './digitalSessionNormalizer';
+import { normalizeDigitalSessions, splitDigitalSessionByDay } from './digitalSessionNormalizer';
 
 export type DesktopActivityKind =
   | 'focused_work'
@@ -66,6 +66,7 @@ interface ClassifiedSession {
 export function reconstructDesktopActivity(observations: RawObservation[], devices: DeviceRecord[] = [], rules: DigitalActivityRule[] = []): DesktopDayReconstruction[] {
   const deviceById = new Map(devices.map((device) => [device.id, device]));
   const sessions = normalizeDigitalSessions(observations.filter((observation) => observation.source === 'desktop'), devices, rules)
+    .flatMap(splitDigitalSessionByDay)
     .map((session): ClassifiedSession => ({
       observationId: session.observationId,
       deviceId: session.deviceId,
@@ -179,7 +180,7 @@ function reconstructDay(dayId: string, device: DeviceRecord, sessions: Classifie
   for (const session of sessions) {
     const current = blocks.at(-1);
     const gapSeconds = current ? Math.max(0, (Date.parse(session.startedAt) - Date.parse(current.endedAt)) / 1000) : Infinity;
-    if (current && current.kind === session.kind && current.purpose === session.purpose && gapSeconds <= 120) {
+    if (current && current.kind === session.kind && current.purpose === session.purpose && gapSeconds <= 1) {
       current.endedAt = session.endedAt;
       current.durationSeconds += session.durationSeconds;
       current.confidence = Math.min(current.confidence, session.confidence);
