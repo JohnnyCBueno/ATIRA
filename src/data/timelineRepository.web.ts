@@ -1,12 +1,14 @@
 import { DayRecord, DigitalActivityRule, TimelineEvent } from '../domain/types';
 import { PatternRecord, reconcileBehaviorPatterns, withPatternFeedback, withExplanationFeedback } from '../analytics/behaviorPatterns';
 import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
+import type { IosFocusConfig } from '../focus/iosFocusModel';
 import { DeviceSyncCursor, mergePairedDeviceSnapshot, PairedDeviceImport } from './deviceSync';
 import {
   CollectorRecord,
   CollectorStatus,
   DATABASE_SCHEMA_VERSION,
   DeviceRecord,
+  DiscoveryFeedbackEntry,
   EventCorrection,
   initialCollectorStatuses,
   LocationSegmentRecord,
@@ -32,6 +34,9 @@ interface WebState {
   deviceSyncCursors?: Record<string, DeviceSyncCursor>;
   deviceSyncSuppressedIds?: string[];
   deviceSyncDeletedObservationIds?: string[];
+  placeLabels?: Record<string, string>;
+  discoveryFeedback?: Record<string, DiscoveryFeedbackEntry>;
+  iosFocusConfig?: IosFocusConfig;
 }
 
 let memoryState: WebState | null = null;
@@ -147,6 +152,8 @@ class WebTimelineRepository implements TimelineRepository {
         collectors: existing.collectors ?? legacyCollectors(migratedObservations),
         activityRules: existing.activityRules ?? [],
         patternRecords: existing.patternRecords ?? [],
+        placeLabels: existing.placeLabels ?? {},
+        discoveryFeedback: existing.discoveryFeedback ?? {},
       });
       if (legacyBrowserState && typeof localStorage !== 'undefined') localStorage.removeItem(STORAGE_KEY);
       return;
@@ -165,6 +172,8 @@ class WebTimelineRepository implements TimelineRepository {
       collectors: [],
       activityRules: [],
       patternRecords: [],
+      placeLabels: {},
+      discoveryFeedback: {},
     });
   }
 
@@ -449,6 +458,57 @@ class WebTimelineRepository implements TimelineRepository {
     Object.assign(record, withExplanationFeedback(record, explanationId, answer));
     await writeState(state);
   }
+
+  async listPlaceLabels() {
+    return clone((await readState())?.placeLabels ?? {});
+  }
+
+  async setPlaceLabel(placeId: string, label: string | null) {
+    const state = await readState();
+    if (!state) throw new Error('Repository has not been initialized.');
+    state.placeLabels ??= {};
+    const trimmed = label?.trim() ?? '';
+    if (!trimmed) {
+      if (!(placeId in state.placeLabels)) return;
+      delete state.placeLabels[placeId];
+    } else {
+      if (state.placeLabels[placeId] === trimmed) return;
+      state.placeLabels[placeId] = trimmed;
+    }
+    await writeState(state);
+  }
+
+  async listDiscoveryFeedback() {
+    return clone((await readState())?.discoveryFeedback ?? {});
+  }
+
+  async setDiscoveryFeedback(discoveryId: string, answer: 'fits' | 'does_not_fit' | null) {
+    const state = await readState();
+    if (!state) throw new Error('Repository has not been initialized.');
+    state.discoveryFeedback ??= {};
+    if (!answer) {
+      if (!(discoveryId in state.discoveryFeedback)) return;
+      delete state.discoveryFeedback[discoveryId];
+    } else {
+      if (state.discoveryFeedback[discoveryId]?.answer === answer) return;
+      state.discoveryFeedback[discoveryId] = { answer, createdAt: new Date().toISOString() };
+    }
+    await writeState(state);
+  }
+
+  async getIosFocusConfig(): Promise<IosFocusConfig | null> {
+    const config = (await readState())?.iosFocusConfig;
+    return config ? clone(config) : null;
+  }
+
+  async saveIosFocusConfig(config: IosFocusConfig) {
+    const state = await readState();
+    if (!state) throw new Error('Repository has not been initialized.');
+    const next = clone(config);
+    if (state.iosFocusConfig && JSON.stringify(state.iosFocusConfig) === JSON.stringify(next)) return;
+    state.iosFocusConfig = next;
+    await writeState(state);
+  }
 }
 
 function migrateDayUsage(day: DayRecord): DayRecord {
@@ -519,6 +579,7 @@ const mutationMethods = new Set<PropertyKey>([
   'upsertDevice', 'reconcileLegacyDesktopIdentity', 'upsertDigitalActivityRule',
   'deleteDigitalActivityRule', 'upsertCollector', 'replaceLocationSegments', 'upsertCollectorStatus',
   'replacePatternRecords', 'setPatternFeedback', 'setExplanationFeedback',
+  'setPlaceLabel', 'setDiscoveryFeedback', 'saveIosFocusConfig',
   'mergePairedDeviceSnapshot', 'removePairedDevice',
 ]);
 const repository = new Proxy(new WebTimelineRepository(), {

@@ -39,7 +39,7 @@ describe('desktop-native explanatory patterns', () => {
     const items = Array.from({ length: 8 }, (_, i) => activity(`excel-${i}`, 4 + i * 3, 9, i < 4 ? 1800 : 5400, 'EXCEL', i < 4 ? 0.9 : 0.3));
     const record = buildBehaviorPatterns(items, [], [], [], now).find((item) => item.family === 'engagement_compression')!;
     expect(record.comparison?.values).toEqual([90, 30]);
-    expect(record.title).toContain('less hands-on');
+    expect(record.title).toContain('hands-on momentum');
     expect(record.alternatives.join(' ')).toContain('output quality');
   });
 

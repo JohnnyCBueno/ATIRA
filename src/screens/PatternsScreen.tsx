@@ -11,7 +11,10 @@ import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatu
 import { newestDesktopCapture } from '../collectors/desktopRecordingStatus';
 import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
 import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
-import { DeviceRecord, RawObservation } from '../data/contracts';
+import { DeviceRecord, DiscoveryFeedbackEntry, LocationSegmentRecord, RawObservation } from '../data/contracts';
+import type { KnownPlaceClusteringResult } from '../reconstruction/knownPlaceEngine';
+import { runBottomUpDiscovery } from '../ontology/bottomUpDiscoveryEngine';
+import { BottomUpDiscoveryPanel } from '../components/BottomUpDiscoveryPanel';
 import { DigitalActivityCategory, DigitalActivityRule, DigitalAudit, DigitalAuditRange } from '../domain/types';
 import { colours, radius, createAppStyles } from '../theme';
 
@@ -23,8 +26,14 @@ interface Props {
   devices: DeviceRecord[];
   rules: DigitalActivityRule[];
   patterns: PatternRecord[];
+  locationSegments?: LocationSegmentRecord[];
+  knownPlaceClustering?: KnownPlaceClusteringResult;
+  placeLabels?: Record<string, string>;
+  discoveryFeedback?: Record<string, DiscoveryFeedbackEntry>;
   onFeedback: (id: string, answer: 'fits' | 'does_not_fit' | null) => Promise<void>;
   onExplanationFeedback: (patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null) => Promise<void>;
+  onSetPlaceLabel?: (placeId: string, label: string | null) => Promise<void>;
+  onSetDiscoveryFeedback?: (discoveryId: string, answer: 'fits' | 'does_not_fit' | null) => Promise<void>;
   browserIntegration?: BrowserIntegrationStatus;
   onUpsertRule?: (rule: Omit<DigitalActivityRule, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
 }
@@ -55,7 +64,9 @@ const categoryColours: Record<DigitalActivityCategory, string> = {
   other: colours.inkSoft,
 };
 
-export function PatternsScreen({ observations, devices, rules, patterns, onFeedback, onExplanationFeedback, browserIntegration, onUpsertRule, desktopRecording }: Props) {
+const emptyPlaceClustering: KnownPlaceClusteringResult = { places: [], assignments: [] };
+
+export function PatternsScreen({ observations, devices, rules, patterns, locationSegments = [], knownPlaceClustering = emptyPlaceClustering, placeLabels, discoveryFeedback, onFeedback, onExplanationFeedback, onSetPlaceLabel, onSetDiscoveryFeedback, browserIntegration, onUpsertRule, desktopRecording }: Props) {
   const [domainId, setDomainId] = useState<DomainId>('overview');
   const [range, setRange] = useState<DigitalAuditRange>('30d');
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
@@ -65,6 +76,7 @@ export function PatternsScreen({ observations, devices, rules, patterns, onFeedb
   const latestCapture = newestDesktopCapture(scopedObservations);
   const audit = useMemo(() => buildDigitalAudit(scopedObservations, devices, rules, range), [devices, scopedObservations, range, rules]);
   const readout = useMemo(() => buildPatternReadout(audit, scopedObservations, devices, rules), [audit, scopedObservations, devices, rules]);
+  const bottomUp = useMemo(() => runBottomUpDiscovery({ observations, locationSegments, knownPlaceClustering, devices, rules, placeLabels, discoveryFeedback }), [observations, locationSegments, knownPlaceClustering, devices, rules, placeLabels, discoveryFeedback]);
   const scopedPatterns = patterns.filter((p) => (!effectiveDevice || p.deviceId === effectiveDevice) && (domainId !== 'work' || p.family !== 'digital_window') && !p.observationIds.some((id) => readout.flaggedObservationIds.includes(id)));
   const scopeLabel = effectiveDevice ? selectable.find((d) => d.id === effectiveDevice)!.label : selectable.length === 1 ? selectable[0].label : `${selectable.length} computers · summed device-time`;
   const domain = domains.find((item) => item.id === domainId) ?? domains[0];
@@ -73,8 +85,8 @@ export function PatternsScreen({ observations, devices, rules, patterns, onFeedb
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>PATTERNS</Text>
-      <Text style={styles.title}>What your devices reveal.</Text>
-      <Text style={styles.subtitle}>Insights first. The recorded activity behind them, when you want to explore.</Text>
+      <Text style={styles.title}>What stands out.</Text>
+      <Text style={styles.subtitle}>Your clearest habits and shifts first — the numbers behind them right below.</Text>
       {desktopRecording && !desktopRecording.healthy && <DesktopRecordingNotice recording={desktopRecording} compact />}
       <DeviceObservationScope devices={selectable} selected={effectiveDevice} onSelect={setSelectedDevice} latestCapture={latestCapture} />
 
@@ -100,11 +112,12 @@ export function PatternsScreen({ observations, devices, rules, patterns, onFeedb
       {unavailable ? <UnavailableDomain label={domain.label} source={domain.source ?? 'the relevant source'} /> : (
         <>
           <PatternReadoutPanel readout={readout} />
+          {domainId === 'overview' && <BottomUpDiscoveryPanel result={bottomUp} feedback={discoveryFeedback} onSetPlaceLabel={onSetPlaceLabel} onSetDiscoveryFeedback={onSetDiscoveryFeedback} />}
           {scopedPatterns.length > 0 && <BehaviorDiscoveries patterns={scopedPatterns} devices={devices} onFeedback={onFeedback} onExplanationFeedback={onExplanationFeedback} />}
           {!readout.findings.length && !partitionBehaviorPatterns(scopedPatterns).visible.length && <MaturityHero audit={audit} domainId={domainId} patterns={scopedPatterns} />}
           <BrowserMeaningPanel readout={readout} audit={audit} rules={rules} integration={browserIntegration} onSave={onUpsertRule} />
-          <Text style={[styles.sectionTitle, { marginTop: 24 }]}>The recorded evidence</Text>
-          <Text style={styles.subtitle}>{scopeLabel} · {rangeLabel(range)} · local calendar days. Days with records are not fully observed days.</Text>
+          <Text style={[styles.sectionTitle, { marginTop: 24 }]}>The numbers behind it</Text>
+          <Text style={styles.subtitle}>{scopeLabel} · {rangeLabel(range)}</Text>
           <AuditSummary audit={audit} domainId={domainId} />
           {audit.devices.length > 1 && <Text style={styles.subtitle}>{formatDuration(audit.elapsedSeconds ?? audit.totalSeconds)} elapsed observed time across your computers · {formatDuration(audit.simultaneousDeviceSeconds ?? 0)} overlapping device-time. The charts show summed device-time, not extra hours in your day. Overlap does not prove that you personally attended to both devices.</Text>}
           <PatternVisualizations audit={audit} workOnly={domainId === 'work'} scopeLabel={scopeLabel} flaggedDays={[...new Set(readout.warnings.map((w) => w.dayId))]} />
@@ -188,15 +201,15 @@ function BehaviorDiscoveries({ patterns, devices, onFeedback, onExplanationFeedb
       const isExpanded = expanded === record.id;
       const maximum = record.comparison ? Math.max(...record.comparison.values, 1) : 1;
       return <View key={record.id} style={[styles.insightCard, rejected && styles.challengedCard]}>
-        <Text style={styles.insightKicker}>{review.status === 'dormant' ? 'PREVIOUSLY REVIEWED · NOT CURRENT' : rejected ? 'CHALLENGED BY YOU' : review.status === 'reconsidered' ? 'CHANGED PATTERN · NEW EVIDENCE' : record.maturity.toUpperCase()} · {record.sampleDays} DAYS · {devices.find((item) => item.id === record.deviceId)?.label ?? 'Recorded device'}</Text>
+        <Text style={styles.insightKicker}>{review.status === 'dormant' ? 'ARCHIVED · NOT CURRENT' : rejected ? 'CHALLENGED · HIDDEN FROM TOP INSIGHTS' : review.status === 'accepted' ? 'CONFIRMED BY YOU' : review.status === 'reconsidered' ? 'REVISED · NEW EVIDENCE' : record.maturity.toUpperCase()} · {record.sampleDays} DAYS · {devices.find((item) => item.id === record.deviceId)?.label ?? 'Recorded device'}</Text>
         <Text style={styles.insightTitle}>{record.title}</Text><Text style={styles.insightBody}>{record.summary}</Text>
         <ExplanationReview record={record} expanded={isExpanded} busy={busy != null} onFeedback={(id, answer) => void saveExplanation(record, id, answer)} />
         {record.comparison && <View style={styles.comparison}>{record.comparison.labels.map((text, index) => <View key={text} style={styles.comparisonRow}><Text style={styles.comparisonLabel}>{text}</Text><View style={styles.comparisonTrack}><View style={[styles.comparisonFill, { width: `${record.comparison!.values[index] / maximum * 100}%`, backgroundColor: index === 0 ? colours.moss : colours.coral }]} /></View><Text style={styles.comparisonValue}>{record.comparison!.values[index]}{record.comparison!.unit}</Text></View>)}</View>}
-        {record.personalBaseline && <Text style={styles.insightBody}>Personal comparison · {record.personalBaseline.historicalDays.length} earlier matching days → {record.personalBaseline.recentDays.length} recent days · {record.personalBaseline.recentDays[0]} to {record.personalBaseline.recentDays.at(-1)}</Text>}
-        {review.status === 'reconsidered' && <Text style={styles.insightBody}>You challenged the earlier claim. The pattern has changed across {review.newDays} new recorded days; your earlier feedback is still retained.</Text>}
-        <View style={styles.confidenceRow}><Text style={styles.confidenceText}>{review.status === 'accepted' ? 'Fits your experience · ' : ''}revision {record.revision} · not a causal conclusion</Text><Pressable accessibilityRole="button" accessibilityState={{ expanded: isExpanded }} onPress={() => setExpanded(isExpanded ? null : record.id)} style={styles.evidenceButton}><Text style={styles.evidenceAction}>{isExpanded ? 'Hide reasoning' : 'Why this?'}</Text></Pressable></View>
-        {isExpanded && <View style={styles.evidenceBox}><Text style={styles.evidenceLabel}>How ATIRA reached this</Text>{record.reasoning.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={[styles.evidenceLabel, { marginTop: 12 }]}>Other explanations to test</Text>{record.alternatives.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={styles.evidenceCount}>{record.observationIds.length} source observations · engine v{record.engineVersion}</Text></View>}
-        <View style={styles.feedbackRow}><Text style={styles.feedbackPrompt}>{record.dormant ? 'Saved for review; not a current discovery.' : rejected ? 'Kept as challenged, not endorsed.' : 'Does this fit your experience?'}</Text>{(['fits', 'does_not_fit'] as const).map((answer) => <Pressable key={answer} accessibilityRole="button" accessibilityState={{ selected: selectedAnswer === answer }} disabled={busy != null} onPress={() => void save(record, selectedAnswer === answer ? null : answer)} style={[styles.feedbackButton, selectedAnswer === answer && styles.feedbackSelected]}><Text style={styles.feedbackText}>{answer === 'fits' ? 'Fits' : 'Doesn’t fit'}</Text></Pressable>)}</View>
+        {record.personalBaseline && <Text style={styles.insightBody}>Baseline shift · {record.personalBaseline.historicalDays.length} earlier days → {record.personalBaseline.recentDays.length} recent days ({record.personalBaseline.recentDays[0]} to {record.personalBaseline.recentDays.at(-1)})</Text>}
+        {review.status === 'reconsidered' && <Text style={styles.insightBody}>You challenged the earlier version. The pattern shifted across {review.newDays} new days, so ATIRA is putting it back in front of you.</Text>}
+        <View style={styles.confidenceRow}><Text style={styles.confidenceText}>{review.status === 'accepted' ? 'Locked into your model · ' : ''}rev {record.revision}</Text><Pressable accessibilityRole="button" accessibilityState={{ expanded: isExpanded }} onPress={() => setExpanded(isExpanded ? null : record.id)} style={styles.evidenceButton}><Text style={styles.evidenceAction}>{isExpanded ? 'Hide evidence' : 'Why this?'}</Text></Pressable></View>
+        {isExpanded && <View style={styles.evidenceBox}><Text style={styles.evidenceLabel}>How ATIRA reached this</Text>{record.reasoning.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={[styles.evidenceLabel, { marginTop: 12 }]}>Other possibilities to watch</Text>{record.alternatives.map((line) => <Text key={line} style={styles.evidenceDetail}>• {line}</Text>)}<Text style={styles.evidenceCount}>{record.observationIds.length} observations · correlation, not proven cause · engine v{record.engineVersion}</Text></View>}
+        <View style={styles.feedbackRow}><Text style={styles.feedbackPrompt}>{record.dormant ? 'Archived; not an active pattern.' : rejected ? 'Marked off-base — ATIRA won’t repeat it unless evidence shifts.' : review.status === 'accepted' ? 'Confirmed — ATIRA is tracking this habit.' : 'Does this ring true?'}</Text>{(['fits', 'does_not_fit'] as const).map((answer) => <Pressable key={answer} accessibilityRole="button" accessibilityState={{ selected: selectedAnswer === answer }} disabled={busy != null} onPress={() => void save(record, selectedAnswer === answer ? null : answer)} style={[styles.feedbackButton, selectedAnswer === answer && styles.feedbackSelected]}><Text style={styles.feedbackText}>{answer === 'fits' ? 'Spot on' : 'Off base'}</Text></Pressable>)}</View>
       </View>;
     })}
     {error && <Text accessibilityRole="alert" style={styles.feedbackError}>{error}</Text>}
@@ -220,7 +233,7 @@ function InteractionShape({ audit, domainId }: { audit: DigitalAudit; domainId: 
       : 'Foreground time alternated between active input and passive attention.';
   return (
     <View style={styles.interactionCard}>
-      <View style={styles.interactionCopy}><Text style={styles.interactionKicker}>INTERACTION SHAPE</Text><Text style={styles.interactionTitle}>{title}</Text><Text style={styles.interactionBody}>{body} This is context for later insights, not a productivity score.</Text></View>
+      <View style={styles.interactionCopy}><Text style={styles.interactionKicker}>INTERACTION RHYTHM</Text><Text style={styles.interactionTitle}>{title}</Text><Text style={styles.interactionBody}>{body}</Text></View>
       <View style={styles.interactionMeasure}><Text style={styles.interactionValue}>{Math.round(share * 100)}%</Text><Text style={styles.interactionLabel}>hands-on share</Text></View>
     </View>
   );

@@ -32,14 +32,14 @@ describe('consistent period evidence and explanations', () => {
   });
   it('uses named destinations rather than unattributed browser remainder for the semantic readout', () => {
     const r = read([record('native', 10, 8, 180, 'pc', 'chrome'), record('site', 10, 8, 30, 'pc', 'chrome', 'chatgpt.com')]);
-    expect(r.totalSeconds).toBe(10800); expect(r.devices[0].body).toContain('Among identified apps and websites, ChatGPT');
+    expect(r.totalSeconds).toBe(10800); expect(r.devices[0].body).toContain('Across tracked apps and sites, ChatGPT');
     expect(r.devices[0].body).not.toContain('Google Chrome led');
     expect(r.devices[0].browser).toContain('17%');
   });
   it('holds unusually long days out of period interpretation and preserves review totals', () => {
     const r = read([record('bad', 9, 0, 17 * 60), record('good')]);
     expect(r.totalSeconds).toBe(3600); expect(r.slots.find((s) => s.id === '2026-10-09')).toMatchObject({ status: 'review', rawSeconds: 61200, seconds: 0 });
-    expect(r.devices[0].body).toContain('1 recorded day');
+    expect(r.devices[0].body).toContain('1 day');
   });
   it('counts sparse legacy records uniquely across dates, not other records on those dates', () => {
     const bad = record('legacy', 9, 23, 8 * 60); bad.payload.sampleCount = 1;
@@ -59,12 +59,12 @@ describe('consistent period evidence and explanations', () => {
   });
   it('explains period-specific evening concentration only with enough completed days', () => {
     const r = read([record('a', 7), record('b', 8), record('c', 9)]);
-    expect(r.devices[0].timing).toContain('3 of 3 substantial completed days');
+    expect(r.devices[0].timing).toContain('3 of 3 completed days');
     expect(read([record('a', 9)]).devices[0].timing).toBeUndefined();
   });
   it('preserves explicit-purpose provenance and reversible per-computer exclusions', () => {
     const rules: DigitalActivityRule[] = [{ id: 'rule', deviceId: 'pc', applicationId: 'chatgpt', purpose: 'work', excluded: false, createdAt: '', updatedAt: '' }];
-    expect(read([record('a')], 'week', '2026-10-10', rules).devices[0].purpose).toContain('1h work-purpose time uses your explicit rules');
+    expect(read([record('a')], 'week', '2026-10-10', rules).devices[0].purpose).toContain('1h tagged as work (1h from your rules)');
     expect(read([record('a')], 'week', '2026-10-10', [{ ...rules[0], excluded: true }]).totalSeconds).toBe(0);
   });
   it('does not create zero-use or behavioural conclusions from idle, invalid, mocked or restricted evidence', () => {

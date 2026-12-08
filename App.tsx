@@ -4,8 +4,6 @@ import { ActivityIndicator, Platform, Pressable, SafeAreaView, StyleSheet, Text,
 import { EventDetailModal } from './src/components/EventDetailModal';
 import { useTimelineStore } from './src/data/useTimelineStore';
 import { selectTimelineDay, timelineDaysWithToday } from './src/data/daySelection';
-import { AppProfile } from './src/domain/types';
-import { profiles } from './src/fixtures/demoDay';
 import { PatternsScreen } from './src/screens/PatternsScreen';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { YouScreen } from './src/screens/YouScreen';
@@ -23,7 +21,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('timeline');
   const [selectedDayId, setSelectedDayId] = useState(() => localDayId(new Date()));
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
-  const [profileId, setProfileId] = useState<AppProfile>('ios-global');
   const {
     days,
     collectorStatuses,
@@ -31,26 +28,26 @@ export default function App() {
     loading,
     error,
     actionError,
-    lastReconstruction,
     locationSegments,
     knownPlaceClustering,
     observations,
     devices,
     digitalActivityRules,
     patternRecords,
+    placeLabels,
+    discoveryFeedback,
+    iosFocusConfig,
     setPatternFeedback,
     setExplanationFeedback,
+    setPlaceLabel,
+    setDiscoveryFeedback,
+    saveIosFocusConfig,
     desktopControl,
     desktopRecording,
     browserIntegration,
     retry,
     updateEvent,
-    captureLocation,
-    enableBackgroundLocation,
     syncDesktopActivity,
-    connectHuaweiHealth,
-    disconnectHuaweiHealth,
-    runSyntheticReconstruction,
     updateDeviceLabel,
     updateDeviceRole,
     importPairedDevice,
@@ -65,7 +62,6 @@ export default function App() {
     disconnectBrowserIntegration,
   } = useTimelineStore();
   const { width } = useWindowDimensions();
-  const profile = profiles.find((item) => item.id === profileId) ?? profiles[1];
   // Today without evidence is an honest empty view, not an automatic jump to
   // the last historical day. This placeholder is never written to history.
   const selectedDay = selectTimelineDay(days, selectedDayId, new Date());
@@ -80,24 +76,16 @@ export default function App() {
 
   const currentScreen = useMemo(() => {
     if (!selectedDay) return null;
-    if (activeTab === 'patterns') return <PatternsScreen observations={observations} devices={devices} rules={digitalActivityRules} patterns={patternRecords} onFeedback={setPatternFeedback} onExplanationFeedback={setExplanationFeedback} browserIntegration={browserIntegration} onUpsertRule={upsertDigitalActivityRule} desktopRecording={desktopRecording} />;
+    if (activeTab === 'patterns') return <PatternsScreen observations={observations} devices={devices} rules={digitalActivityRules} patterns={patternRecords} locationSegments={locationSegments} knownPlaceClustering={knownPlaceClustering} placeLabels={placeLabels} discoveryFeedback={discoveryFeedback} onFeedback={setPatternFeedback} onExplanationFeedback={setExplanationFeedback} onSetPlaceLabel={setPlaceLabel} onSetDiscoveryFeedback={setDiscoveryFeedback} browserIntegration={browserIntegration} onUpsertRule={upsertDigitalActivityRule} desktopRecording={desktopRecording} />;
     if (activeTab === 'you') return (
       <YouScreen
         onImportPairedDevice={importPairedDevice}
         onExportPairedDevice={exportPairedDevice}
         onRemovePairedDevice={removePairedDevice}
-        profile={profile}
-        onChangeProfile={setProfileId}
         collectorStatuses={collectorStatuses}
         diagnostics={diagnostics}
         actionError={actionError}
-        lastReconstruction={lastReconstruction}
-        onCaptureLocation={captureLocation}
-        onEnableBackgroundLocation={enableBackgroundLocation}
         onSyncDesktopActivity={syncDesktopActivity}
-        onConnectHuaweiHealth={connectHuaweiHealth}
-        onDisconnectHuaweiHealth={disconnectHuaweiHealth}
-        onRunSyntheticReconstruction={runSyntheticReconstruction}
         knownPlaceCount={realKnownPlaceCount}
         devices={devices}
         observations={observations}
@@ -114,6 +102,8 @@ export default function App() {
         browserIntegration={browserIntegration}
         onRequestBrowserPairingCode={requestBrowserPairingCode}
         onDisconnectBrowser={disconnectBrowserIntegration}
+        iosFocusConfig={iosFocusConfig}
+        onSaveIosFocusConfig={saveIosFocusConfig}
       />
     );
     return (
@@ -131,7 +121,7 @@ export default function App() {
         onOpenEvent={(event) => setSelectedEventId(event.id)}
       />
     );
-  }, [actionError, activeTab, browserIntegration, captureLocation, collectorStatuses, connectHuaweiHealth, days, deleteDesktopHistory, deleteDigitalActivityRule, desktopControl, desktopRecording, devices, diagnostics, digitalActivityRules, disconnectBrowserIntegration, disconnectHuaweiHealth, enableBackgroundLocation, knownPlaceClustering, lastReconstruction, locationSegments, observations, patternRecords, setPatternFeedback, setExplanationFeedback, profile, requestBrowserPairingCode, runSyntheticReconstruction, selectedDay, setDesktopAutoLaunch, setDesktopPaused, syncDesktopActivity, updateDeviceLabel, updateDeviceRole, upsertDigitalActivityRule, importPairedDevice, exportPairedDevice, removePairedDevice]);
+  }, [actionError, activeTab, browserIntegration, collectorStatuses, days, deleteDesktopHistory, deleteDigitalActivityRule, desktopControl, desktopRecording, devices, diagnostics, digitalActivityRules, disconnectBrowserIntegration, discoveryFeedback, iosFocusConfig, knownPlaceClustering, locationSegments, observations, patternRecords, placeLabels, saveIosFocusConfig, setDiscoveryFeedback, setPatternFeedback, setExplanationFeedback, setPlaceLabel, requestBrowserPairingCode, selectedDay, setDesktopAutoLaunch, setDesktopPaused, syncDesktopActivity, updateDeviceLabel, updateDeviceRole, upsertDigitalActivityRule, importPairedDevice, exportPairedDevice, removePairedDevice]);
 
   if (loading) {
     return (
@@ -224,8 +214,8 @@ export default function App() {
                   <Text style={styles.desktopConnectorHeading}>YOUR CONNECTIONS</Text>
                   {[
                     { label: 'Desktop activity', status: desktopRecording.label },
-                    { label: 'Huawei Health', status: healthCollector?.state.startsWith('available') ? 'Connected' : 'Not connected' },
-                    { label: 'Phone location', status: collectorStatuses.find((item) => item.source === 'location')?.state.startsWith('available') ? 'Connected' : 'Not connected' },
+                    { label: 'Health (iPhone / Android)', status: healthCollector?.state.startsWith('available') ? 'Connected' : 'Waiting for phone' },
+                    { label: 'Phone location', status: collectorStatuses.find((item) => item.source === 'location')?.state.startsWith('available') ? 'Connected' : 'Waiting for phone' },
                   ].map((item) => <View key={item.label} style={styles.desktopConnectorRow}><Text style={styles.desktopConnectorName}>{item.label}</Text><Text style={styles.desktopConnectorState}>{item.status}</Text></View>)}
                   <Pressable accessibilityRole="button" onPress={() => setActiveTab('you')} style={styles.journeyAction}><Text style={styles.journeyActionText}>Manage connections  →</Text></Pressable>
                 </View>

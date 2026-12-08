@@ -1,7 +1,7 @@
 import type { DeviceRecord, RawObservation } from '../data/contracts';
 import type { DigitalActivityCategory, DigitalActivityRule } from '../domain/types';
 import { clipDigitalSession, isUnverifiedOvernightForeground } from '../reconstruction/digitalSessionNormalizer';
-import { activityCategoryLabels, browserApplications, buildDayReadouts, DayDeviceReadout, DayReadout, DaySession, duration, localDayId, unionSeconds } from './dayReadout';
+import { activityCategoryLabels, browserApplications, buildDayReadouts, categoryPhrase, DayDeviceReadout, DayReadout, DaySession, duration, localDayId, unionSeconds } from './dayReadout';
 
 export type TimelinePeriod = 'week' | 'month';
 export interface PeriodSlot {
@@ -71,12 +71,12 @@ export function buildPeriodReadout(observations: RawObservation[], devices: Devi
     const work = entries.reduce((n, e) => n + e.day.workSeconds, 0), declared = entries.reduce((n, e) => n + e.day.declaredWorkSeconds, 0);
     const flagged = slots.filter((s) => s.readout.devices.some((d) => d.deviceId === id && d.warning)).length;
     return { deviceId: id, label: entries[0].day.label, seconds, recordedDays: entries.length,
-      headline: dominant ? `${activityCategoryLabels[top.category]} led this computer’s captured use.` : 'This computer’s recorded use was mixed.',
-      body: `${hasWebsiteContext ? 'Among identified apps and websites, ' : ''}${strongest.name} led with ${duration(strongest.seconds)} across ${strongest.dates.size} recorded ${strongest.dates.size === 1 ? 'day' : 'days'}. ${dominant ? `${Math.round(top.seconds / seconds * 100)}% of recorded time used ${activityCategoryLabels[top.category].toLowerCase()}.` : 'No tool category accounted for a clear majority.'}`,
-      timing: substantial.length >= 3 && eveningDays >= Math.ceil(substantial.length * .7) ? `Use concentrated after 17:00 on ${eveningDays} of ${substantial.length} substantial completed days in this period.` : undefined,
-      browser: browserSeconds >= 1200 ? `${Math.round(attributed / browserSeconds * 100)}% of ${duration(browserSeconds)} browser time has an active website destination. The remainder stays unattributed.` : undefined,
-      purpose: work >= 60 ? `${duration(declared)} work-purpose time uses your explicit rules${work - declared >= 60 ? `; ${duration(work - declared)} more uses app defaults` : ''}. Tool use is not a productivity score.` : undefined,
-      evidence: `${entries.length} ${entries.length === 1 ? 'date' : 'dates'} with usable foreground sessions on ${entries[0].day.label}; ${flagged} flagged computer-days excluded. Today contributes captured time but not the recurring timing comparison. Missing dates do not establish inactivity. Browser destinations replace matching browser-process time.`,
+      headline: dominant ? `${activityCategoryLabels[top.category]} drove most of your time.` : 'Your time stayed split across tools.',
+      body: `${hasWebsiteContext ? 'Across tracked apps and sites, ' : ''}${strongest.name} led at ${duration(strongest.seconds)} over ${strongest.dates.size} ${strongest.dates.size === 1 ? 'day' : 'days'}${dominant ? ` (${Math.round(top.seconds / seconds * 100)}% ${categoryPhrase(top.category)})` : ''}.`,
+      timing: substantial.length >= 3 && eveningDays >= Math.ceil(substantial.length * .7) ? `Sessions clustered after 17:00 on ${eveningDays} of ${substantial.length} completed days.` : undefined,
+      browser: browserSeconds >= 1200 ? `${Math.round(attributed / browserSeconds * 100)}% of your ${duration(browserSeconds)} in the browser mapped to specific sites.` : undefined,
+      purpose: work >= 60 ? `${duration(work)} tagged as work${declared >= 60 ? ` (${duration(declared)} from your rules)` : ' (app defaults)'}.` : undefined,
+      evidence: `${entries.length} ${entries.length === 1 ? 'date' : 'dates'} with usable sessions on ${entries[0].day.label} (device scope only, not your whole life); ${flagged} flagged computer-days excluded. Today contributes captured time but not the recurring timing check. Missing dates are unrecorded, not proven inactivity. Tool categories and work rules are not a productivity score.`,
       observationIds: [...new Set(sessions.flatMap((s) => s.observationIds))] };
   }).sort((a, b) => b.seconds - a.seconds);
   const previous = new Date(`${anchorId}T12:00:00`), next = new Date(previous);

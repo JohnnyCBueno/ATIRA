@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DeviceRecord, CollectorRecord, RawObservation } from './contracts';
 import { getTimelineRepository } from './timelineRepository.web';
-import { DesktopDeviceSnapshot, mergePairedDeviceSnapshot } from './deviceSync';
+import { DesktopDeviceSnapshot, mergePairedDeviceSnapshot, MultiSourceDeviceSnapshot } from './deviceSync';
 import { desktopDayResultsToRecord, reconstructDesktopActivity } from '../reconstruction/desktopActivityEngine';
 
 const at = '2026-10-01T12:00:00Z';
@@ -64,7 +64,7 @@ describe('Windows repository preparation', () => {
       expect((await repository.listDevices()).find((item) => item.id === 'local')?.role).toBe('personal');
       expect(await repository.reconcileLegacyDesktopIdentity(device('local'), collector('local'))).toBe(0);
       expect((await repository.listObservations({ deviceId: 'peer' }))).toHaveLength(1);
-      stored.schemaVersion = 8; await repository.initialize([]); expect(stored.schemaVersion).toBe(9);
+      stored.schemaVersion = 8; await repository.initialize([]); expect(stored.schemaVersion).toBe(10);
       expect(stored.deviceSyncCursors.pair.sequence).toBe(1);
       await repository.deleteObservations({ deviceId: 'peer' }); await repository.mergePairedDeviceSnapshot!(incoming(2)); expect(await repository.listObservations({ deviceId: 'peer' })).toEqual([]);
       // A poll that started before deletion cannot reinsert old derived totals.
@@ -91,5 +91,36 @@ describe('Windows repository preparation', () => {
       expect((await repository.listObservations({ deviceId: 'peer' }))).toHaveLength(1);
       expect((await repository.listObservations({ deviceId: 'local' }))).toHaveLength(1);
     } finally { globalThis.atiraDesktop = previous; }
+  });
+
+  it('merges Protocol v2 multi-source phone snapshots (Health, Location stays, Mobile apps, Place labels, Focus config) cleanly into desktop state', () => {
+    const iphone: DeviceRecord = { id: 'iphone-1', deviceClass: 'phone', platform: 'ios', label: 'iPhone', role: 'personal', createdAt: at, updatedAt: at };
+    const collectors: CollectorRecord[] = [
+      { id: 'ios-apps', deviceId: iphone.id, source: 'phone', provider: 'ios_device_activity_monitor', label: 'iPhone apps', createdAt: at, updatedAt: at },
+      { id: 'ios-hk', deviceId: iphone.id, source: 'health', provider: 'apple_healthkit', label: 'Apple Health', createdAt: at, updatedAt: at },
+    ];
+    const v2: MultiSourceDeviceSnapshot = {
+      version: 2,
+      device: iphone,
+      collectors,
+      observations: [
+        { id: 'ph-1', deviceId: iphone.id, collectorId: 'ios-apps', source: 'phone', kind: 'app_foreground', startedAt: '2026-10-01T10:00:00Z', endedAt: '2026-10-01T10:25:00Z', capturedAt: '2026-10-01T10:25:00Z', quality: 0.85, payload: { application: 'Instagram', activityState: 'active' } },
+        { id: 'hk-1', deviceId: iphone.id, collectorId: 'ios-hk', source: 'health', kind: 'health_sample', startedAt: '2026-10-01T10:10:00Z', capturedAt: '2026-10-01T10:10:00Z', quality: 0.95, payload: { metric: 'heart_rate', bpm: 71 } },
+      ],
+      locationSegments: [
+        { id: 'seg-1', dayId: '2026-10-01', kind: 'stay', startedAt: '2026-10-01T09:00:00Z', endedAt: '2026-10-01T11:00:00Z', durationMinutes: 120, distanceMetres: 0, confidence: 0.95, sampleCount: 10, origin: 'real', points: [] },
+      ],
+      placeLabels: { 'place-1': 'Home', 'place-3': 'Gym' },
+      iosFocusConfig: { authorizationState: 'approved', linkedSlots: [], schedules: [], activeSession: null, updatedAt: '2026-10-01T13:00:00Z' },
+    };
+
+    const initial = { ...state(), locationSegments: [], placeLabels: { 'place-1': 'My Flat' } };
+    const merged = mergePairedDeviceSnapshot(initial, { pairId: 'pair-ios', sequence: 1, snapshot: v2 });
+    expect(merged.imported).toBe(2);
+    expect(merged.state.observations).toHaveLength(3); // 1 local Windows + 2 iPhone
+    expect(merged.state.locationSegments).toHaveLength(1);
+    // Local place label override ('My Flat') preserved while new label ('Gym') added!
+    expect(merged.state.placeLabels).toEqual({ 'place-1': 'My Flat', 'place-3': 'Gym' });
+    expect(merged.state.iosFocusConfig?.authorizationState).toBe('approved');
   });
 });

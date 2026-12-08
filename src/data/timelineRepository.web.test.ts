@@ -127,4 +127,62 @@ describe('batched day persistence and no-op write avoidance', () => {
     expect(writes).toBe(writesAfterDelete);
     expect((await repository.listDays()).find((item) => item.id === '2026-10-01')?.understood).toBe('30m');
   });
+
+  it('persists custom place labels and discovery feedback cleanly and skips no-op writes', async () => {
+    let stored: unknown = null;
+    let writes = 0;
+    globalThis.atiraDesktop = {
+      repository: {
+        read: async () => (stored == null ? null : JSON.parse(JSON.stringify(stored))),
+        write: async (state: unknown) => {
+          writes += 1;
+          stored = JSON.parse(JSON.stringify(state));
+        },
+      },
+    } as any;
+
+    const repository = getTimelineRepository();
+    await repository.initialize([]);
+    const baselineWrites = writes;
+
+    await repository.setPlaceLabel!('place-3', 'Gym');
+    expect(await repository.listPlaceLabels!()).toEqual({ 'place-3': 'Gym' });
+    expect(writes).toBe(baselineWrites + 1);
+
+    // Identical label is a no-op write
+    await repository.setPlaceLabel!('place-3', 'Gym');
+    expect(writes).toBe(baselineWrites + 1);
+
+    // Clearing removes the label
+    await repository.setPlaceLabel!('place-3', null);
+    expect(await repository.listPlaceLabels!()).toEqual({});
+    expect(writes).toBe(baselineWrites + 2);
+
+    // Discovery feedback persists and skips identical writes
+    await repository.setDiscoveryFeedback!('disc-1', 'fits');
+    expect((await repository.listDiscoveryFeedback!())['disc-1']?.answer).toBe('fits');
+    expect(writes).toBe(baselineWrites + 3);
+
+    await repository.setDiscoveryFeedback!('disc-1', 'fits');
+    expect(writes).toBe(baselineWrites + 3);
+
+    await repository.setDiscoveryFeedback!('disc-1', null);
+    expect(await repository.listDiscoveryFeedback!()).toEqual({});
+    expect(writes).toBe(baselineWrites + 4);
+
+    // iOS Focus & App-Linking config persists and skips identical writes
+    const focusCfg = {
+      authorizationState: 'not_determined' as const,
+      linkedSlots: [{ id: 'ios-slot:youtube', label: 'YouTube', kind: 'app' as const, intent: 'wind_down' as const, pickerBound: false, thresholdLadderMinutes: [5, 10, 20], createdAt: '2026-12-07T10:00:00.000Z' }],
+      schedules: [],
+      activeSession: null,
+      updatedAt: '2026-12-07T10:00:00.000Z',
+    };
+    await repository.saveIosFocusConfig!(focusCfg);
+    expect((await repository.getIosFocusConfig!())?.linkedSlots).toHaveLength(1);
+    expect(writes).toBe(baselineWrites + 5);
+
+    await repository.saveIosFocusConfig!(focusCfg);
+    expect(writes).toBe(baselineWrites + 5);
+  });
 });

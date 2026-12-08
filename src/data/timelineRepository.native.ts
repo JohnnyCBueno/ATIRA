@@ -1,6 +1,8 @@
 import * as SQLite from 'expo-sqlite';
 import { PatternRecord, reconcileBehaviorPatterns, withPatternFeedback, withExplanationFeedback } from '../analytics/behaviorPatterns';
 import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
+import type { DiscoveryFeedbackEntry } from './contracts';
+import type { IosFocusConfig } from '../focus/iosFocusModel';
 import { DayPlace, DayRecord, DigitalActivityRule, EventCategory, EventState, EvidenceItem, TimelineEvent } from '../domain/types';
 import {
   CapabilityState,
@@ -352,6 +354,28 @@ async function migrate(database: SQLite.SQLiteDatabase) {
   }
 
   if (currentVersion < 9) await ensureColumn(database, 'devices', 'role', 'TEXT');
+
+  if (currentVersion < 10) {
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS place_labels (
+        place_id TEXT PRIMARY KEY NOT NULL,
+        label TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS discovery_feedback (
+        discovery_id TEXT PRIMARY KEY NOT NULL,
+        answer TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS kv_settings (
+        key TEXT PRIMARY KEY NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+  }
 
   await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION}`);
 }
@@ -955,6 +979,77 @@ class NativeTimelineRepository implements TimelineRepository {
       if (!row) throw new Error('This pattern is no longer available.');
       const record = JSON.parse(row.payload_json) as PatternRecord;
       await transaction.runAsync('UPDATE pattern_records SET payload_json = ? WHERE id = ?', JSON.stringify(withExplanationFeedback(record, explanationId, answer)), patternId);
+    });
+  }
+
+  async listPlaceLabels(): Promise<Record<string, string>> {
+    const database = await getDatabase();
+    const rows = await database.getAllAsync<{ place_id: string; label: string }>('SELECT place_id, label FROM place_labels');
+    const labels: Record<string, string> = {};
+    for (const row of rows) labels[row.place_id] = row.label;
+    return labels;
+  }
+
+  async setPlaceLabel(placeId: string, label: string | null) {
+    const database = await getDatabase();
+    const trimmed = label?.trim() ?? '';
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      if (!trimmed) {
+        await transaction.runAsync('DELETE FROM place_labels WHERE place_id = ?', placeId);
+        return;
+      }
+      await transaction.runAsync(
+        'INSERT OR REPLACE INTO place_labels (place_id, label, updated_at) VALUES (?, ?, ?)',
+        placeId,
+        trimmed,
+        new Date().toISOString(),
+      );
+    });
+  }
+
+  async listDiscoveryFeedback(): Promise<Record<string, DiscoveryFeedbackEntry>> {
+    const database = await getDatabase();
+    const rows = await database.getAllAsync<{ discovery_id: string; answer: 'fits' | 'does_not_fit'; created_at: string }>(
+      'SELECT discovery_id, answer, created_at FROM discovery_feedback',
+    );
+    const feedback: Record<string, DiscoveryFeedbackEntry> = {};
+    for (const row of rows) {
+      feedback[row.discovery_id] = { answer: row.answer, createdAt: row.created_at };
+    }
+    return feedback;
+  }
+
+  async setDiscoveryFeedback(discoveryId: string, answer: 'fits' | 'does_not_fit' | null) {
+    const database = await getDatabase();
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      if (!answer) {
+        await transaction.runAsync('DELETE FROM discovery_feedback WHERE discovery_id = ?', discoveryId);
+        return;
+      }
+      await transaction.runAsync(
+        'INSERT OR REPLACE INTO discovery_feedback (discovery_id, answer, created_at) VALUES (?, ?, ?)',
+        discoveryId,
+        answer,
+        new Date().toISOString(),
+      );
+    });
+  }
+
+  async getIosFocusConfig(): Promise<IosFocusConfig | null> {
+    const database = await getDatabase();
+    const row = await database.getFirstAsync<{ payload_json: string }>('SELECT payload_json FROM kv_settings WHERE key = ?', 'ios_focus_config');
+    return row ? (JSON.parse(row.payload_json) as IosFocusConfig) : null;
+  }
+
+  async saveIosFocusConfig(config: IosFocusConfig) {
+    const database = await getDatabase();
+    await withExclusiveKeyedTransaction(database, async (transaction) => {
+      await transaction.runAsync(
+        'INSERT OR REPLACE INTO kv_settings (key, payload_json, updated_at) VALUES (?, ?, ?)',
+        'ios_focus_config',
+        JSON.stringify(config),
+        config.updatedAt || new Date().toISOString(),
+      );
     });
   }
 }

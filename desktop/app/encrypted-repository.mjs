@@ -40,7 +40,7 @@ export async function writeEncryptedRepositoryState({ repositoryPath, backupPath
         return previous[field].some((item) => !retainedIds.has(item.id));
       });
       // A recovery copy must never resurrect history after a completed deletion.
-      const changesSyncConsent = ['deviceSyncCursors', 'deviceSyncSuppressedIds', 'deviceSyncDeletedObservationIds'].some((field) => JSON.stringify(previous[field]) !== JSON.stringify(state[field]));
+      const changesSyncConsent = ['deviceSyncCursors', 'deviceSyncSuppressedIds', 'deviceSyncDeletedObservationIds', 'placeLabels', 'discoveryFeedback', 'iosFocusConfig'].some((field) => JSON.stringify(previous[field]) !== JSON.stringify(state[field]));
       current = mirrorBackup || removesHistory || changesSyncConsent ? encoded : candidate;
     } catch {
       // A missing or unreadable primary must never replace a last-known-good backup.

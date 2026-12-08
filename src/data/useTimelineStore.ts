@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { DayRecord, DigitalActivityRule, TimelineEvent } from '../domain/types';
-import { syntheticMultiDayLocationTrace } from '../fixtures/syntheticLocationTrace';
 import { clusterKnownPlaces, KnownPlaceClusteringResult } from '../reconstruction/knownPlaceEngine';
 import { captureCurrentLocation, inspectLocationCollector, startBackgroundLocation } from '../collectors/locationCollector';
 import { assessCollectorHealth } from '../collectors/collectorHealth';
@@ -11,7 +10,9 @@ import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
 import { BrowserIntegrationStatus, connectOrSyncHuaweiHealth, createBrowserPairingCode, deleteDesktopCollectorHistory, disconnectHuaweiHealthConnector, inspectBrowserIntegration, inspectDesktopCollectionControl, inspectDesktopCollector, inspectHuaweiHealthConnector, setDesktopCollectionPaused, setDesktopLaunchAtLogin, syncDesktopObservations, syncHuaweiHealthObservations, unpairBrowserIntegration } from '../collectors/desktopCollectorClient';
 import { LocationReconstructionResult, reconstructLocationDay } from '../reconstruction/locationEngine';
 import { desktopDayResultsToRecord, reconstructDesktopActivity, withoutDesktopDerivedData } from '../reconstruction/desktopActivityEngine';
-import { CollectorStatus, DeviceRecord, EventCorrection, LocationSegmentRecord, RawObservation, RepositoryDiagnostics, TimelineRepository } from './contracts';
+import { CollectorStatus, DeviceRecord, DiscoveryFeedbackEntry, EventCorrection, LocationSegmentRecord, RawObservation, RepositoryDiagnostics, TimelineRepository } from './contracts';
+import { buildNativeDeviceActivityPlan, createDefaultIosFocusConfig, IosFocusConfig } from '../focus/iosFocusModel';
+import { getIosFamilyControlsBridge } from '../focus/iosFamilyControlsBridge';
 import { getTimelineRepository } from './timelineRepository';
 import { emptyDayRecord } from './daySelection';
 
@@ -30,13 +31,15 @@ export function useTimelineStore() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [lastReconstruction, setLastReconstruction] = useState<LocationReconstructionResult | null>(null);
   const [locationSegments, setLocationSegments] = useState<LocationSegmentRecord[]>([]);
   const [knownPlaceClustering, setKnownPlaceClustering] = useState<KnownPlaceClusteringResult>({ places: [], assignments: [] });
   const [observations, setObservations] = useState<RawObservation[]>([]);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
   const [digitalActivityRules, setDigitalActivityRules] = useState<DigitalActivityRule[]>([]);
   const [patternRecords, setPatternRecords] = useState<PatternRecord[]>([]);
+  const [placeLabels, setPlaceLabels] = useState<Record<string, string>>({});
+  const [discoveryFeedback, setDiscoveryFeedbackState] = useState<Record<string, DiscoveryFeedbackEntry>>({});
+  const [iosFocusConfig, setIosFocusConfigState] = useState<IosFocusConfig>(() => createDefaultIosFocusConfig());
   const [desktopControl, setDesktopControl] = useState({ available: false, paused: false, running: false, launchAtLogin: false });
   const [browserIntegration, setBrowserIntegration] = useState<BrowserIntegrationStatus>({ paired: false, pairedAt: null, lastObservedAt: null, available: false, connectedBrowserCount: 0, browsers: [] });
   const desktopSyncInFlight = useRef(false);
@@ -49,7 +52,7 @@ export function useTimelineStore() {
   const desktopRecording = useMemo(() => describeDesktopRecording(collectorStatuses.find((s) => s.source === 'desktop'), desktopControl, observations), [collectorStatuses, desktopControl, observations, healthCheckedAt]);
 
   const refresh = useCallback(async () => {
-    const [storedDays, statuses, repositoryDiagnostics, storedSegments, storedObservations, storedDevices, storedRules, storedPatterns] = await Promise.all([
+    const [storedDays, statuses, repositoryDiagnostics, storedSegments, storedObservations, storedDevices, storedRules, storedPatterns, storedPlaceLabels, storedDiscoveryFeedback, storedIosFocusConfig] = await Promise.all([
       repository.listDays(),
       repository.listCollectorStatuses(),
       repository.getDiagnostics(),
@@ -58,6 +61,9 @@ export function useTimelineStore() {
       repository.listDevices(),
       repository.listDigitalActivityRules(),
       repository.listPatternRecords(),
+      repository.listPlaceLabels ? repository.listPlaceLabels() : Promise.resolve({} as Record<string, string>),
+      repository.listDiscoveryFeedback ? repository.listDiscoveryFeedback() : Promise.resolve({} as Record<string, DiscoveryFeedbackEntry>),
+      repository.getIosFocusConfig ? repository.getIosFocusConfig() : Promise.resolve(null),
     ]);
     const nextPatterns = buildBehaviorPatterns(storedObservations, storedDevices, storedRules, storedPatterns);
     if (JSON.stringify(nextPatterns) !== JSON.stringify(storedPatterns)) {
@@ -66,11 +72,21 @@ export function useTimelineStore() {
     } else {
       setPatternRecords(storedPatterns);
     }
+    const rawClustering = clusterKnownPlaces(storedSegments);
     setDays(storedDays);
     setCollectorStatuses(statuses);
     setDiagnostics(repositoryDiagnostics);
     setLocationSegments(storedSegments);
-    setKnownPlaceClustering(clusterKnownPlaces(storedSegments));
+    setPlaceLabels(storedPlaceLabels);
+    setDiscoveryFeedbackState(storedDiscoveryFeedback);
+    if (storedIosFocusConfig) setIosFocusConfigState(storedIosFocusConfig);
+    setKnownPlaceClustering({
+      ...rawClustering,
+      places: rawClustering.places.map((place) => ({
+        ...place,
+        label: storedPlaceLabels[place.id] ?? place.label,
+      })),
+    });
     setObservations(storedObservations);
     setDevices(storedDevices);
     setDigitalActivityRules(storedRules);
@@ -223,22 +239,6 @@ export function useTimelineStore() {
     }
   }, [refresh, repository]);
 
-  const runSyntheticReconstruction = useCallback(async () => {
-    setActionError(null);
-    try {
-      await repository.appendObservations(syntheticMultiDayLocationTrace);
-      const results = await reconstructStoredLocationDays(repository);
-      const result = results.find((item) => item.dayId === '2026-07-20') ?? reconstructLocationDay('2026-07-20', []);
-      setLastReconstruction(result);
-      await refresh();
-      return result;
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'ATIRA could not reconstruct the sample trace.';
-      setActionError(message);
-      throw cause;
-    }
-  }, [refresh, repository]);
-
   const connectHuaweiHealth = useCallback(async () => {
     setActionError(null);
     try {
@@ -360,6 +360,47 @@ export function useTimelineStore() {
     setPatternRecords(await repository.listPatternRecords());
   }, [repository]);
 
+  const setPlaceLabel = useCallback(async (placeId: string, label: string | null) => {
+    if (repository.setPlaceLabel) await repository.setPlaceLabel(placeId, label);
+    const nextLabels = repository.listPlaceLabels ? await repository.listPlaceLabels() : { ...placeLabels };
+    if (!repository.listPlaceLabels) {
+      const trimmed = label?.trim() ?? '';
+      if (!trimmed) delete nextLabels[placeId];
+      else nextLabels[placeId] = trimmed;
+    }
+    setPlaceLabels(nextLabels);
+    const rawClustering = clusterKnownPlaces(locationSegments);
+    setKnownPlaceClustering({
+      ...rawClustering,
+      places: rawClustering.places.map((place) => ({
+        ...place,
+        label: nextLabels[place.id] ?? place.label,
+      })),
+    });
+  }, [locationSegments, placeLabels, repository]);
+
+  const setDiscoveryFeedback = useCallback(async (discoveryId: string, answer: 'fits' | 'does_not_fit' | null) => {
+    if (repository.setDiscoveryFeedback) await repository.setDiscoveryFeedback(discoveryId, answer);
+    if (repository.listDiscoveryFeedback) {
+      setDiscoveryFeedbackState(await repository.listDiscoveryFeedback());
+    } else {
+      setDiscoveryFeedbackState((current) => {
+        const next = { ...current };
+        if (!answer) delete next[discoveryId];
+        else next[discoveryId] = { answer, createdAt: new Date().toISOString() };
+        return next;
+      });
+    }
+  }, [repository]);
+
+  const saveIosFocusConfig = useCallback(async (config: IosFocusConfig) => {
+    if (repository.saveIosFocusConfig) await repository.saveIosFocusConfig(config);
+    setIosFocusConfigState(config);
+    const bridge = getIosFamilyControlsBridge();
+    await bridge.syncPlan(buildNativeDeviceActivityPlan(config));
+    await bridge.applySession(config.activeSession);
+  }, [repository]);
+
   const importPairedDevice = useCallback(async (restoreRemovedDevice = false) => {
     const sync = globalThis.atiraDesktop?.deviceSync;
     if (!sync || !repository.mergePairedDeviceSnapshot) throw new Error('Device pairing needs the updated Windows desktop build.');
@@ -404,15 +445,20 @@ export function useTimelineStore() {
     loading,
     error,
     actionError,
-    lastReconstruction,
     locationSegments,
     knownPlaceClustering,
     observations,
     devices,
     digitalActivityRules,
     patternRecords,
+    placeLabels,
+    discoveryFeedback,
+    iosFocusConfig,
     setPatternFeedback,
     setExplanationFeedback,
+    setPlaceLabel,
+    setDiscoveryFeedback,
+    saveIosFocusConfig,
     importPairedDevice,
     exportPairedDevice,
     removePairedDevice,
@@ -427,7 +473,6 @@ export function useTimelineStore() {
     syncDesktopActivity,
     connectHuaweiHealth,
     disconnectHuaweiHealth,
-    runSyntheticReconstruction,
     updateDeviceLabel,
     updateDeviceRole,
     upsertDigitalActivityRule,

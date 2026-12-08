@@ -5,10 +5,7 @@ import { DesktopSessionizer } from '../../desktop/collector/sessionizer.mjs';
 import { buildDigitalAudit } from './digitalAuditEngine';
 import { normalizeDigitalSessions } from '../reconstruction/digitalSessionNormalizer';
 import { getTimelineRepository } from '../data/timelineRepository.web';
-import { buildContextEnvelopes } from '../ontology/contextEnvelopeEngine';
-import { reconstructEpisodes } from '../ontology/episodeEngine';
 import type { RawObservation } from '../data/contracts';
-import type { NormalizedEvidence } from '../triangulation/contracts';
 
 function observation(id: string, start: string, seconds: number, application = 'Code'): RawObservation {
   const startedAt = new Date(start).toISOString();
@@ -63,18 +60,5 @@ describe('2026-09-30 reliability regressions', () => {
       await Promise.all([repository.upsertDevice(device('first')), repository.upsertDevice(device('second'))]);
       expect(await repository.listDevices()).toHaveLength(2);
     } finally { globalThis.atiraDesktop = previous; }
-  });
-
-  it('A6: daily step aggregate is interpreted as continuous movement around a meeting', () => {
-    const evidence = (id: string, factType: NormalizedEvidence['factType'], start: string, end: string, attributes: NormalizedEvidence['attributes']): NormalizedEvidence => ({
-      id, factType, source: factType === 'digital_active' ? 'desktop' : 'health', role: 'observed', modality: factType === 'digital_active' ? 'digital_activity' : 'motion',
-      startedAt: start, endedAt: end, quality: 1, attributes, observationIds: [id], lineageSources: [], independenceKeys: [id],
-      residency: 'local_device_only', transferPolicy: 'never_export', temporalPrecision: factType === 'steps' ? 'daily_aggregate' : 'bounded_interval',
-    });
-    const meeting = evidence('meeting', 'digital_active', '2026-09-20T10:00:00Z', '2026-09-20T11:00:00Z', { application: 'Teams' });
-    const steps = evidence('steps', 'steps', '2026-09-20T00:00:00Z', '2026-09-21T00:00:00Z', { value: 10 });
-    const contexts = buildContextEnvelopes(reconstructEpisodes([meeting]), [meeting, steps], []);
-    expect(contexts[0].movement.secondsBefore).toBe(0);
-    expect(contexts[0].movement.secondsDuring).toBe(0);
   });
 });

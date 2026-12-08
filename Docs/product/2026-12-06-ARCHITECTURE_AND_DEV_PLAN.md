@@ -40,6 +40,10 @@ Every platform boundary is respected honestly: missing coverage stays `unknown` 
 ### 4. The Glue: Automatic End-to-End Encrypted Sync
 - Extend the existing AES-256-GCM + HKDF device sync protocol (`desktop/app/device-sync-protocol.mjs`) from Windows-only manual `.atira-sync` files to **multi-source envelopes** (Location stays, Health samples, Mobile digital episodes, and derived ontology records) exchanged through a tiny **blind ciphertext relay** so Phone ↔ Desktop stay synchronized automatically without plaintext cloud storage.
 
+### 5. Two-Layer Brain Architecture (Deterministic Core + Pinned Optional AI Analyst)
+- **Layer 1 (Core — 100% Local, \$0, Deterministic):** A **Universal Daily Feature Matrix + All-Pairs Cross-Correlation Engine** paired with awake-only, device-qualified sub-day episode discovery. Automatically extracts all observed Health, Location, and Device-Scoped Digital features (sleep quality/duration/onset, awake vs. sleep HR, workout avg HR/minutes, HRV, steps, movement km, awake place hours, per-device screen/evening/hands-on/switching/app minutes) and cross-correlates **every valid `(Feature X, Feature Y)` pair** (same-day and next-day lag) using rank correlation (Spearman) + weekday control + Benjamini–Hochberg False Discovery Rate (FDR) protection. Adding any future sensor or metric automatically cross-correlates it against everything else with zero new hardcoded templates.
+- **Layer 2 (Pinned for Future Pass — Optional "AI Analyst"):** Opt-in BYO API key (OpenAI / Anthropic / Gemini) or local Ollama model sitting **on top of** Layer 1's verified feature matrix and deterministic query tools — never replacing Layer 1's math. Used for multi-factor synthesis (3–5 signals at once), open-ended Q&A (*"Why am I wiped out on Thursdays?"*), and proposing creative compound hypotheses for Layer 1 to test rigorously. Raw GPS/logs stay local; only compact feature summaries leave the device with explicit consent.
+
 ---
 
 ## Phased Execution Plan
@@ -49,13 +53,15 @@ Every platform boundary is respected honestly: missing coverage stays `unknown` 
 - Polish Windows UI/security edges (sidebar label spacing, de-duplicated recording status notices, dead code removal in `PatternsScreen.tsx`, strict static-server CSP, timing-safe collector token comparison, orphaned-collector recovery, `.gitignore` cleanup).
 - Commit and push accumulated work to GitHub and rebuild the Windows alpha installer.
 
-### Block 2 — Live 3-Pillar Brain & iOS Threshold Engine (Mac-Free Windows Sprint)
-- Build and test the pure-TypeScript **iOS `DeviceActivityMonitor` reconstruction engine** (threshold chaining, phantom-fire filtering, 3-hour heartbeat gap detection).
-- Wire ATIRA's multi-source ontology into live `useTimelineStore`, `TimelineScreen`, and `PatternsScreen` for flagship cross-domain inferences:
-  - *Repeated place + sustained elevated HR + low screen use* → **Automatic Gym / Exercise**
-  - *Office + Teams/work app + elevated HR* → **Demanding Call / Meeting**
-  - *Office + sustained social phone use* → **Distraction / Low-Focus Window**
-  - *Late-evening video/social + Sleep onset* → **Pre-Bed Sleep Shift**
+### Block 2 — Live 3-Pillar Bottom-Up Brain & Direct Coach UX (Mac-Free Windows Sprint)
+- **Slice 2A (Completed):** Direct, coach-like voice across Timeline and Patterns; compact single-line device scope strip so discoveries lead above the fold; all methodological caveats preserved cleanly inside *"Why this?"*; clearer *"Spot on / Off base"* confirmation feedback.
+- **Timeline Multi-Source Layout Choice (Pinned):** Go with **Unified "Life Chapters" cards** as the default (e.g., `09:00–17:15 · Place A` expanding into Laptop, Phone, and Heart Rate spikes inside that chapter). **Pinned alternative:** Layered 24-hour multi-track ribbon (stacked horizontal tracks for Place, Digital, and Heart Rate/Sleep) — revisit once real multi-source days are visible to judge by feel.
+- **Slice 2B (Completed):**
+  - Built the **Layer 1 Universal Daily Feature Matrix + All-Pairs Cross-Correlation Engine** (`src/ontology/bottomUpDiscoveryEngine.ts`) with Spearman rank correlation, weekday matching, two-sided practical-effect gating, and Benjamini–Hochberg FDR anti-noise protection, plus awake-only/device-qualified sub-day episode primitives and schema v10 persistence for custom place labels and discovery feedback.
+  - Built and tested the pure-TypeScript **iOS `DeviceActivityMonitor` reconstruction engine** (`src/reconstruction/iosThresholdEngine.ts`: 3-hour window threshold chaining, `<10s` phantom-fire filtering, 3-hour heartbeat gap detection).
+  - Verified against realistic 6-week synthetic life traces + pure-noise traces inside automated `vitest` tests (keeping the installed app 100% real-data-only).
+- **Slice 2C (Completed):**
+  - Built the **iOS App-Linking onboarding ritual + Focus & App Controls** domain model (`src/focus/iosFocusModel.ts`), native Family Controls bridge contract (`src/focus/iosFamilyControlsBridge.ts`), persistent repository state, and live **You → Focus & iPhone** UI (`src/components/IosFocusAndLinkingPanel.tsx`) enforcing Apple's 20-schedule budget (`8 passive 3-hour windows + up to 12 Focus schedules`).
 
 ### Block 3 — Multi-Source Encrypted Sync & Mobile Onboarding UX (Mac-Free Windows Sprint)
 - Generalize `device-sync-protocol.mjs` to carry Location, Health, and Mobile Digital envelopes cleanly.

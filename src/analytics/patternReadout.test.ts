@@ -30,18 +30,20 @@ describe('device-scoped, evidence-first Patterns', () => {
     const mocked = record('m', '2026-10-10', 18, 60, 'mock'); mocked.payload.mocked = true;
     expect(selectableDigitalDevices([mocked], devices)).toHaveLength(2);
   });
-  it('asserts repeated weekday evening use while explicitly limiting the claim to one computer', () => {
+  it('asserts repeated weekday evening use while preserving single-computer scope in evidence', () => {
     const result = readout(routine());
     expect(result.findings.map((f) => f.id)).toEqual(['evening:pc']);
     expect(result.findings[0].title).toContain('Personal PC');
-    expect(result.findings[0].body).toContain('does not describe');
+    expect(result.findings[0].body).toContain('evening');
+    expect(result.findings[0].evidence).toContain('does not describe');
     expect(result.findings[0].evidence).toContain('6 substantial recorded weekdays');
     expect(result.findings[0].observationIds).toHaveLength(6);
   });
   it('distinguishes weekend starts without interpreting them as waking times', () => {
     const result = readout([...routine(), record('sat1', '2026-09-26', 11), record('sat2', '2026-10-03', 12)]);
+    expect(result.findings.find((f) => f.id === 'weekend:pc')?.body).toContain('11:30');
     expect(result.findings.find((f) => f.id === 'weekend:pc')?.evidence).toContain('11:30 weekend vs 18:00 weekday');
-    expect(result.findings.find((f) => f.id === 'weekend:pc')?.body).toContain('not your waking time');
+    expect(result.findings.find((f) => f.id === 'weekend:pc')?.evidence).toContain('not your waking time');
   });
   it('does not claim a routine from a handful of days or turn gaps into inactivity', () => {
     expect(readout(routine().slice(0, 3)).findings).toEqual([]);
@@ -93,7 +95,8 @@ describe('device-scoped, evidence-first Patterns', () => {
     const result = readout([record('ai', '2026-10-09', 18, 40, 'pc', 'gemini.google.com'), record('design', '2026-10-09', 19, 30, 'pc', 'canva.com')]);
     expect(result.audit.applications.find((a) => a.applicationId === 'web:gemini.google.com')?.category).toBe('ai_assistance');
     expect(result.audit.applications.find((a) => a.applicationId === 'web:canva.com')?.purpose).toBe('unknown');
-    expect(result.browsing[0].body).toContain('classified as ai assistance');
+    expect(result.browsing[0].body).toContain('led by AI tools');
+    expect(result.browsing[0].evidence).toContain('not productivity');
   });
   it('lets valid recent browser evidence survive an unrelated flagged historical day', () => {
     const result = readout([record('bad', '2026-09-20', 0, 17 * 60, 'pc', 'google.com'), record('good', '2026-10-09', 18, 40, 'pc', 'canva.com')]);

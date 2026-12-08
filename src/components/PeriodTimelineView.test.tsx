@@ -22,20 +22,20 @@ function html(records: RawObservation[], scale: 'week' | 'month' = 'week') {
   return renderToStaticMarkup(createElement(PeriodTimelineView, { readout: buildPeriodReadout(records, [device], [], scale, '2026-10-11', now), devices: [device], selectedDeviceId: null, onAnchor: vi.fn(), onLatest: vi.fn(), onDay: vi.fn(), onDevice: vi.fn() }));
 }
 describe('period presentation', () => {
-  it('qualifies the scope and keeps evidence collapsed and missing dates explicit', () => {
+  it('leads with direct scope and keeps evidence collapsed and missing dates explicit', () => {
     const output = html([source]);
-    expect(output).toContain('All recorded computers'); expect(output).toContain('1 of 7 elapsed calendar dates');
-    expect(output).toContain('not your whole life'); expect(output).toContain('no recorded evidence, not proven inactivity');
-    expect(output).toContain('AI tools led'); expect(output).toContain('aria-expanded="false"'); expect(output).not.toContain('supporting observations.');
+    expect(output).toContain('All recorded computers'); expect(output).toContain('1 of 7 days captured');
+    expect(output).toContain('no recorded evidence, not proven inactivity');
+    expect(output).toContain('AI tools drove most of your time'); expect(output).toContain('aria-expanded="false"'); expect(output).not.toContain('supporting observations.');
   });
   it('marks review dates without allowing suspect records to drive the narrative', () => {
     const output = html([source, { ...source, id: 'overlap', payload: { ...source.payload, application: 'winword' } }]);
-    expect(output).toContain('These recordings need review'); expect(output).toContain('recording review needed');
-    expect(output).not.toContain('AI tools led'); expect(output).not.toContain('The tools behind the story');
+    expect(output).toContain('These recordings need a check'); expect(output).toContain('recording review needed');
+    expect(output).not.toContain('AI tools drove'); expect(output).not.toContain('Where your time went');
   });
   it('renders a real calendar with future dates and no manufactured zero activity score', () => {
     const output = html([], 'month'); expect(output).toContain('Current month'); expect(output).toContain('future date');
-    expect(output).toContain('No computer activity captured here yet'); expect(output).not.toContain('forced stories');
+    expect(output).toContain('No computer activity captured yet'); expect(output).not.toContain('forced stories');
     expect(output).not.toContain('0m</span>');
   });
   it('includes accessible composition labels alongside numeric durations', () => {

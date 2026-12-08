@@ -5,39 +5,23 @@ import { BrowserIntegrationStatus } from '../collectors/desktopCollectorClient';
 import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
 import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
 import { filterContextApplications } from '../data/activityContext';
-import { ActivityPurpose, AppProfile, AppProfileDefinition, CapabilityItem, DigitalActivityCategory, DigitalActivityRule } from '../domain/types';
-import { profiles } from '../fixtures/demoDay';
+import { ActivityPurpose, DigitalActivityCategory, DigitalActivityRule } from '../domain/types';
 import { DeviceSyncControls } from '../components/DeviceSyncControls';
-import { LocationReconstructionResult } from '../reconstruction/locationEngine';
+import { IosFocusAndLinkingPanel } from '../components/IosFocusAndLinkingPanel';
+import { createDefaultIosFocusConfig, IosFocusConfig } from '../focus/iosFocusModel';
 import { classifyDigitalApplication, classifyDigitalDomain, normalizeDigitalApplication, normalizeDigitalDomain } from '../reconstruction/digitalActivityClassifier';
 import { colours, radius, createAppStyles } from '../theme';
-
-const capabilityIcon: Record<string, string> = { location: '⌖', phone: '▯', health: '♥', desktop: '▱' };
-const statusStyle: Record<CapabilityItem['status'], { label: string; colour: string; soft: string }> = {
-  full: { label: 'FULL', colour: colours.moss, soft: colours.mossSoft },
-  connected: { label: 'ON', colour: colours.moss, soft: colours.mossSoft },
-  limited: { label: 'LIMITED', colour: '#8A641E', soft: colours.amberSoft },
-  unavailable: { label: 'OFF', colour: colours.inkSoft, soft: colours.surfaceMuted },
-};
 
 interface Props {
   desktopRecording?: DesktopRecordingStatus;
   onImportPairedDevice: (restoreRemovedDevice?: boolean) => Promise<{ imported: number; deleted: number; replay: boolean } | null>;
   onExportPairedDevice: (pairId: string) => Promise<{ observations: number } | null>;
   onRemovePairedDevice: (pairId: string) => Promise<void>;
-  profile: AppProfileDefinition;
-  onChangeProfile: (profile: AppProfile) => void;
   collectorStatuses: CollectorStatus[];
   diagnostics: RepositoryDiagnostics | null;
   actionError: string | null;
-  lastReconstruction: LocationReconstructionResult | null;
   knownPlaceCount: number;
-  onCaptureLocation: () => Promise<void>;
-  onEnableBackgroundLocation: () => Promise<void>;
   onSyncDesktopActivity: () => Promise<void>;
-  onConnectHuaweiHealth: () => Promise<void>;
-  onDisconnectHuaweiHealth: () => Promise<void>;
-  onRunSyntheticReconstruction: () => Promise<LocationReconstructionResult>;
   devices: DeviceRecord[];
   observations: RawObservation[];
   digitalActivityRules: DigitalActivityRule[];
@@ -52,48 +36,23 @@ interface Props {
   browserIntegration: BrowserIntegrationStatus;
   onRequestBrowserPairingCode: () => Promise<{ code: string; expiresAt: string }>;
   onDisconnectBrowser: () => Promise<void>;
+  iosFocusConfig?: IosFocusConfig;
+  onSaveIosFocusConfig?: (config: IosFocusConfig) => Promise<void>;
 }
 
 const collectorLabels: Record<CollectorStatus['source'], string> = {
   location: 'Location', motion: 'Motion', calendar: 'Calendar', desktop: 'Desktop', phone: 'Phone activity', health: 'Health',
 };
 
-export function YouScreen({ profile, onChangeProfile, collectorStatuses, diagnostics, actionError, lastReconstruction, knownPlaceCount, onCaptureLocation, onEnableBackgroundLocation, onSyncDesktopActivity, onConnectHuaweiHealth, onDisconnectHuaweiHealth, onRunSyntheticReconstruction, devices, observations, digitalActivityRules, onUpdateDeviceLabel, onUpdateDeviceRole, onUpsertDigitalActivityRule, onDeleteDigitalActivityRule, desktopControl, desktopRecording, onSetDesktopPaused, onSetDesktopAutoLaunch, onDeleteDesktopHistory, browserIntegration, onRequestBrowserPairingCode, onDisconnectBrowser, onImportPairedDevice, onExportPairedDevice, onRemovePairedDevice }: Props) {
-  const [section, setSection] = useState<'connections' | 'context' | 'privacy' | 'advanced'>('connections');
-  const [locationBusy, setLocationBusy] = useState<'sample' | 'background' | null>(null);
-  const [engineBusy, setEngineBusy] = useState(false);
+export function YouScreen({ collectorStatuses, diagnostics, actionError, knownPlaceCount, onSyncDesktopActivity, devices, observations, digitalActivityRules, onUpdateDeviceLabel, onUpdateDeviceRole, onUpsertDigitalActivityRule, onDeleteDigitalActivityRule, desktopControl, desktopRecording, onSetDesktopPaused, onSetDesktopAutoLaunch, onDeleteDesktopHistory, browserIntegration, onRequestBrowserPairingCode, onDisconnectBrowser, onImportPairedDevice, onExportPairedDevice, onRemovePairedDevice, iosFocusConfig, onSaveIosFocusConfig }: Props) {
+  const [section, setSection] = useState<'connections' | 'focus' | 'context' | 'privacy' | 'advanced'>('connections');
+  const [fallbackFocusConfig, setFallbackFocusConfig] = useState<IosFocusConfig>(() => createDefaultIosFocusConfig());
   const [desktopBusy, setDesktopBusy] = useState(false);
-  const [huaweiBusy, setHuaweiBusy] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<'7d' | '30d' | 'all' | null>(null);
   const [browserCode, setBrowserCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [browserBusy, setBrowserBusy] = useState(false);
-  const locationStatus = collectorStatuses.find((item) => item.source === 'location');
-  const healthStatus = collectorStatuses.find((item) => item.source === 'health');
   const realSourceCount = new Set(observations.filter((observation) => observation.payload.mocked !== true).map((observation) => observation.source)).size;
-
-  const runLocationAction = async (kind: 'sample' | 'background') => {
-    setLocationBusy(kind);
-    try {
-      if (kind === 'sample') await onCaptureLocation();
-      else await onEnableBackgroundLocation();
-    } catch {
-      // The repository hook exposes the user-facing failure through actionError.
-    } finally {
-      setLocationBusy(null);
-    }
-  };
-
-  const runEngineDemo = async () => {
-    setEngineBusy(true);
-    try {
-      await onRunSyntheticReconstruction();
-    } catch {
-      // The repository hook exposes the user-facing failure through actionError.
-    } finally {
-      setEngineBusy(false);
-    }
-  };
 
   const syncDesktop = async () => {
     setDesktopBusy(true);
@@ -106,17 +65,6 @@ export function YouScreen({ profile, onChangeProfile, collectorStatuses, diagnos
     }
   };
 
-  const connectHuawei = async () => {
-    setHuaweiBusy(true);
-    try {
-      await onConnectHuaweiHealth();
-    } catch {
-      // The repository hook exposes the user-facing failure through actionError.
-    } finally {
-      setHuaweiBusy(false);
-    }
-  };
-
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>YOUR ATIRA</Text>
@@ -124,8 +72,14 @@ export function YouScreen({ profile, onChangeProfile, collectorStatuses, diagnos
       <Text style={styles.subtitle}>Manage your connections, personalise your context, and stay in control of your data.</Text>
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 24, marginBottom: 20 }}>
-        {(['connections', 'context', 'privacy', 'advanced'] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }} onPress={() => setSection(item)} style={{ paddingHorizontal: 18, paddingVertical: 12, borderRadius: 12, backgroundColor: section === item ? colours.ink : colours.surface, borderWidth: 1, borderColor: colours.line }}><Text style={{ color: section === item ? colours.white : colours.inkSoft, fontSize: 13, fontWeight: '600' }}>{({ connections: 'Connections', context: 'Devices & context', privacy: 'Privacy & data', advanced: 'Advanced' })[item]}</Text></Pressable>)}
+        {(['connections', 'focus', 'context', 'privacy', 'advanced'] as const).map((item) => <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }} onPress={() => setSection(item)} style={{ paddingHorizontal: 18, paddingVertical: 12, borderRadius: 12, backgroundColor: section === item ? colours.ink : colours.surface, borderWidth: 1, borderColor: colours.line }}><Text style={{ color: section === item ? colours.white : colours.inkSoft, fontSize: 13, fontWeight: '600' }}>{({ connections: 'Connections', focus: 'Focus & iPhone', context: 'Devices & context', privacy: 'Privacy & data', advanced: 'Advanced' })[item]}</Text></Pressable>)}
       </View>
+      {section === 'focus' && (
+        <IosFocusAndLinkingPanel
+          config={iosFocusConfig ?? fallbackFocusConfig}
+          onSaveConfig={onSaveIosFocusConfig ?? ((next) => setFallbackFocusConfig(next))}
+        />
+      )}
       {section === 'connections' && <DeviceSyncControls onImport={onImportPairedDevice} onExport={onExportPairedDevice} onRemove={onRemovePairedDevice} />}
       {section === 'context' && <View style={styles.profileCard}>
         <View style={styles.profileHeader}>
@@ -152,33 +106,7 @@ export function YouScreen({ profile, onChangeProfile, collectorStatuses, diagnos
       </View>
 
       </>}
-      {section === 'connections' && <><View style={styles.collectorCard}>
-        <View style={styles.collectorHeader}>
-          <View style={styles.collectorIcon}><Text style={styles.collectorIconText}>⌖</Text></View>
-          <View style={styles.collectorCopy}><Text style={styles.collectorTitle}>Location</Text><Text style={styles.collectorDetail}>{locationStatus?.detail ?? 'Evaluating location capability…'}</Text></View>
-        </View>
-        <View style={styles.collectorActions}>
-          <Pressable
-            accessibilityRole="button"
-            disabled={locationBusy !== null}
-            onPress={() => void runLocationAction('sample')}
-            style={[styles.collectorPrimary, locationBusy !== null && styles.disabled]}
-          >
-            <Text style={styles.collectorPrimaryText}>{locationBusy === 'sample' ? 'Capturing…' : 'Capture one sample'}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={locationBusy !== null}
-            onPress={() => void runLocationAction('background')}
-            style={[styles.collectorSecondary, locationBusy !== null && styles.disabled]}
-          >
-            <Text style={styles.collectorSecondaryText}>{locationBusy === 'background' ? 'Starting…' : 'Enable background'}</Text>
-          </Pressable>
-        </View>
-        <Text style={styles.collectorPrivacy}>Permission is requested only after a button press. Coordinates remain in the local repository.</Text>
-        {actionError && !actionError.startsWith('Desktop companion') && !actionError.startsWith('HUAWEI Health') ? <Text style={styles.actionError}>{actionError}</Text> : null}
-      </View>
-
+      {section === 'connections' && <>
       <View style={styles.desktopCard}>
         <View style={styles.desktopHeader}>
           <View><Text style={styles.desktopEyebrow}>WINDOWS COMPANION</Text><Text style={styles.desktopTitle}>Real desktop activity</Text></View>
@@ -219,93 +147,14 @@ export function YouScreen({ profile, onChangeProfile, collectorStatuses, diagnos
         onDeleteRule={onDeleteDigitalActivityRule}
       />}
 
-      {section === 'connections' && <View style={styles.huaweiCard}>
-        <View style={styles.desktopHeader}>
-          <View><Text style={styles.huaweiEyebrow}>HUAWEI HEALTH</Text><Text style={styles.desktopTitle}>Wearable health bridge</Text></View>
-          <View style={[styles.desktopState, healthStatus?.state === 'available_full' && styles.desktopStateOn]}><Text style={styles.desktopStateText}>{healthStatus?.state === 'available_full' ? 'SYNCED' : healthStatus?.state === 'available_limited' ? 'CONNECTED' : 'SETUP'}</Text></View>
-        </View>
-        <Text style={styles.desktopDetail}>{healthStatus?.detail ?? 'Checking HUAWEI Health connector setup…'}</Text>
-        <View style={styles.desktopPrivacyRow}><Text style={styles.huaweiDataItem}>Sleep</Text><Text style={styles.huaweiDataItem}>Heart rate</Text><Text style={styles.huaweiDataItem}>Steps</Text><Text style={styles.huaweiDataItem}>Workouts</Text></View>
-        <View style={styles.collectorActions}>
-          <Pressable accessibilityRole="button" disabled={huaweiBusy} onPress={() => void connectHuawei()} style={[styles.huaweiButton, huaweiBusy && styles.disabled]}>
-            <Text style={styles.desktopButtonText}>{huaweiBusy ? 'Working…' : healthStatus?.state === 'available_full' || healthStatus?.state === 'available_limited' ? 'Sync HUAWEI Health' : 'Connect HUAWEI Health'}</Text>
-          </Pressable>
-          {healthStatus?.state === 'available_full' || healthStatus?.state === 'available_limited' ? <Pressable accessibilityRole="button" disabled={huaweiBusy} onPress={() => { setHuaweiBusy(true); void onDisconnectHuaweiHealth().finally(() => setHuaweiBusy(false)); }} style={styles.collectorSecondary}><Text style={styles.collectorSecondaryText}>Disconnect</Text></Pressable> : null}
-        </View>
-        <Text style={styles.desktopCommand}>Workout routes are a separate optional permission—not continuous phone location.</Text>
-        {actionError?.startsWith('HUAWEI Health') ? <Text style={styles.huaweiError}>{actionError}</Text> : null}
-      </View>}
-
-      {section === 'advanced' && <><View style={styles.statusList}>
-        {collectorStatuses.filter((item) => !['location', 'desktop', 'health'].includes(item.source)).map((item) => (
+      {section === 'advanced' && <View style={styles.statusList}>
+        {collectorStatuses.map((item) => (
           <View key={item.source} style={styles.statusRow}>
             <Text style={styles.statusSource}>{collectorLabels[item.source]}</Text>
             <Text style={styles.statusState}>{item.state.replaceAll('_', ' ')}</Text>
           </View>
         ))}
-      </View>
-
-      <View style={styles.engineCard}>
-        <View style={styles.engineTopRow}>
-          <View><Text style={styles.engineEyebrow}>RECONSTRUCTION ENGINE</Text><Text style={styles.engineTitle}>From points to a day</Text></View>
-          <View style={styles.engineBadge}><Text style={styles.engineBadgeText}>TEST TRACE</Text></View>
-        </View>
-        <Text style={styles.engineBody}>Run four fictional days through the same cleaning, stay, journey, gap, distance, travel-mode, and repeat-place pipeline intended for real observations.</Text>
-        {lastReconstruction ? (
-          <View style={styles.engineResults}>
-            <View style={styles.engineMetric}><Text style={styles.engineMetricValue}>{lastReconstruction.acceptedSamples}</Text><Text style={styles.engineMetricLabel}>clean points</Text></View>
-            <View style={styles.engineMetric}><Text style={styles.engineMetricValue}>{lastReconstruction.segments.filter((item) => item.kind === 'stay').length}</Text><Text style={styles.engineMetricLabel}>stays</Text></View>
-            <View style={styles.engineMetric}><Text style={styles.engineMetricValue}>{lastReconstruction.segments.filter((item) => item.kind === 'journey').length}</Text><Text style={styles.engineMetricLabel}>journeys</Text></View>
-            <View style={styles.engineMetric}><Text style={styles.engineMetricValue}>{lastReconstruction.coveragePercent}%</Text><Text style={styles.engineMetricLabel}>coverage</Text></View>
-          </View>
-        ) : (
-          <Text style={styles.enginePersisted}>{diagnostics?.segmentCount ?? 0} reconstructed segments currently persisted.</Text>
-        )}
-        <Pressable accessibilityRole="button" disabled={engineBusy} onPress={() => void runEngineDemo()} style={[styles.engineButton, engineBusy && styles.disabled]}>
-          <Text style={styles.engineButtonText}>{engineBusy ? 'Reconstructing…' : 'Run four-day test trace'}</Text>
-        </Pressable>
-        <Text style={styles.engineNote}>Every test point is synthetic and marked as mocked. It contains no location from this device.</Text>
-      </View>
-
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Capability preview</Text>
-        <Text style={styles.demoBadge}>PROTOTYPE</Text>
-      </View>
-      <Text style={styles.helper}>Switch regions to see how one product adapts without pretending every platform grants the same access.</Text>
-      <View style={styles.segmented}>
-        {profiles.map((item) => (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: item.id === profile.id }}
-            key={item.id}
-            onPress={() => onChangeProfile(item.id)}
-            style={[styles.segment, item.id === profile.id && styles.segmentSelected]}
-          >
-            <Text style={[styles.segmentText, item.id === profile.id && styles.segmentTextSelected]}>{item.shortLabel}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={styles.capabilityIntro}>
-        <Text style={styles.capabilityTitle}>{profile.title}</Text>
-        <Text style={styles.capabilityDescription}>{profile.description}</Text>
-      </View>
-
-      {profile.capabilities.map((capability) => {
-        const status = statusStyle[capability.status];
-        return (
-          <View key={capability.id} style={styles.capabilityRow}>
-            <View style={styles.capabilityIcon}><Text style={styles.capabilityIconText}>{capabilityIcon[capability.id]}</Text></View>
-            <View style={styles.capabilityCopy}>
-              <Text style={styles.capabilityLabel}>{capability.label}</Text>
-              <Text style={styles.capabilityDetail}>{capability.detail}</Text>
-            </View>
-            <View style={[styles.status, { backgroundColor: status.soft }]}><Text style={[styles.statusText, { color: status.colour }]}>{status.label}</Text></View>
-          </View>
-        );
-      })}
-
-      </>}
+      </View>}
       {section === 'privacy' && <><View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Privacy by default</Text>
           <Text style={styles.demoBadge}>{desktopControl.available ? 'WINDOWS CONTROLS' : 'CONTROL PREVIEW'}</Text>

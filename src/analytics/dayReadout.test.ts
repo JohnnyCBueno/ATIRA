@@ -27,11 +27,12 @@ describe('day-level computer explanations', () => {
   });
   it('describes dominant tools without calling them productive work', () => {
     const d = read([record('ai', 9, 50), record('browse', 10, 10, 'chrome')]).devices[0];
-    expect(d.headline).toContain('AI tools dominated'); expect(d.summary).toContain('83%');
+    expect(d.headline).toContain('AI tools drove your day'); expect(d.summary).toContain('83%');
+    expect(d.evidence).toContain('not a productivity score');
     expect(d.workSeconds).toBe(0); expect(d.role).toBe('personal'); expect(d.observationIds).toEqual(['ai', 'browse']);
   });
   it('gives mixed tool use a different description', () => {
-    expect(read([record('ai', 9, 20), record('mail', 10, 20, 'outlook'), record('browse', 11, 20, 'chrome')]).devices[0].headline).toContain('spread across');
+    expect(read([record('ai', 9, 20), record('mail', 10, 20, 'outlook'), record('browse', 11, 20, 'chrome')]).devices[0].headline).toContain('split across');
   });
   it('replaces matching browser process time instead of double-counting domains', () => {
     const d = read([record('native', 9, 60, 'chrome'), record('domain', 9, 30, 'chrome', 'pc', 10, 'chatgpt.com')]).devices[0];

@@ -28,30 +28,30 @@ export function PeriodTimelineView({ readout: r, devices, selectedDeviceId, onDe
       {[{ id: null, label: 'All computers' }, ...devices.map((d) => ({ id: d.id, label: d.label }))].map((d) => <Pressable key={d.id ?? 'all'} accessibilityRole="button" accessibilityState={{ selected: d.id === selectedDeviceId }} aria-pressed={d.id === selectedDeviceId} onPress={() => onDevice(d.id)} style={[styles.button, d.id === selectedDeviceId && styles.active]}><Text style={[styles.buttonText, d.id === selectedDeviceId && styles.activeText]}>{d.label}</Text></Pressable>)}
     </View>
     <View style={styles.hero}>
-      <Text style={styles.kicker}>{r.label.toUpperCase()} · {r.incomplete ? 'SO FAR' : 'RECORDED HISTORY'}</Text>
-      <Text style={styles.title}>{r.recordedDays ? 'The shape of your recorded time.' : r.reviewDays ? 'These recordings need review.' : 'No computer activity captured here yet.'}</Text>
-      <Text style={styles.body}>{scope}. {r.recordedDays} of {r.elapsedDays} elapsed calendar dates have usable sessions. This is a reading of connected computers, not your whole life.</Text>
+      <Text style={styles.kicker}>{r.label.toUpperCase()} · {r.incomplete ? 'SO FAR' : 'HISTORY'}</Text>
+      <Text style={styles.title}>{r.recordedDays ? (r.scale === 'week' ? 'Your week in focus.' : 'Your month in focus.') : r.reviewDays ? 'These recordings need a check.' : 'No computer activity captured yet.'}</Text>
+      <Text style={styles.body}>{scope} · {r.recordedDays} of {r.elapsedDays} days captured.</Text>
       <View style={styles.metrics}>
-        <Metric value={r.totalSeconds > 0 ? duration(r.totalSeconds) : '—'} label="usable device-time" />
-        <Metric value={r.totalSeconds > 0 ? duration(r.elapsedSeconds) : '—'} label="distinct clock footprint" />
-        <Metric value={String(r.unknownDays)} label="dates without evidence" />
+        <Metric value={r.totalSeconds > 0 ? duration(r.totalSeconds) : '—'} label="screen time" />
+        <Metric value={r.totalSeconds > 0 ? duration(r.elapsedSeconds) : '—'} label="active clock span" />
+        <Metric value={String(r.unknownDays)} label="unrecorded days" />
       </View>
-      <Text style={styles.note}>Two computers used at once can add device-time, not extra hours of life. Missing dates are not counted as inactive days.</Text>
-      {r.reviewDays > 0 && <Text style={styles.warning}>{r.reviewDays} {r.reviewDays === 1 ? 'date has' : 'dates have'} recordings needing review. Flagged computer/dates and sparse legacy intervals are held out; other usable records remain included. Open an amber-marked date to inspect its day records.</Text>}
+      {r.totalSeconds > r.elapsedSeconds + 60 && <Text style={styles.note}>Simultaneous computer use adds screen time, not extra hours in your day.</Text>}
+      {r.reviewDays > 0 && <Text style={styles.warning}>{r.reviewDays} {r.reviewDays === 1 ? 'day needs' : 'days need'} a quick recording check — flagged dates are held out of insights. Tap an amber date to inspect.</Text>}
     </View>
-    <Text style={styles.section}>{r.scale === 'week' ? 'Captured rhythm' : 'Your recorded calendar'}</Text>
+    <Text style={styles.section}>{r.scale === 'week' ? 'Daily rhythm' : 'Your month at a glance'}</Text>
     <View style={styles.card}>
       {r.scale === 'week' ? <><WeekLine readout={r} /><View style={styles.weekDays}>{r.slots.map((slot) => <DateButton key={slot.id} slot={slot} onDay={onDay} week />)}</View></> : <MonthCalendar readout={r} onDay={onDay} />}
-      <Text style={styles.note}>Green: usable time · Amber marker: review needed · Grey: no evidence · Faded: future. Today is still in progress.</Text>
+      <Text style={styles.note}>Green: active · Amber dot: review · Grey: unrecorded · Coral dot: today</Text>
     </View>
-    {r.devices.length > 0 && <><Text style={styles.section}>What this period tells us</Text>{r.devices.map((d) => <View key={d.deviceId} style={styles.card}>
-      <View style={styles.cardHeader}><Text style={styles.kicker}>{d.label}</Text><Text style={styles.note}>{duration(d.seconds)} · {d.recordedDays} recorded {d.recordedDays === 1 ? 'date' : 'dates'}</Text></View>
+    {r.devices.length > 0 && <><Text style={styles.section}>What stood out</Text>{r.devices.map((d) => <View key={d.deviceId} style={styles.card}>
+      <View style={styles.cardHeader}><Text style={styles.kicker}>{d.label}</Text><Text style={styles.note}>{duration(d.seconds)} · {d.recordedDays} {d.recordedDays === 1 ? 'day' : 'days'}</Text></View>
       <Text style={styles.headline}>{d.headline}</Text><Text style={styles.body}>{d.body}</Text>
       {d.timing && <Text style={styles.fact}>{d.timing}</Text>}{d.browser && <Text style={styles.fact}>{d.browser}</Text>}{d.purpose && <Text style={styles.fact}>{d.purpose}</Text>}
       {evidenceOpen && <Text style={styles.note}>{d.evidence} · {d.observationIds.length} supporting observations.</Text>}
     </View>)}
     <Pressable accessibilityRole="button" aria-expanded={evidenceOpen} accessibilityState={{ expanded: evidenceOpen }} onPress={() => setEvidenceOpen(!evidenceOpen)} style={styles.button}><Text style={styles.buttonText}>{evidenceOpen ? 'Hide period evidence' : 'Why these period insights?'}</Text></Pressable>
-    <Text style={styles.section}>The tools behind the story</Text><Composition readout={r} /></>}
+    <Text style={styles.section}>Where your time went</Text><Composition readout={r} /></>}
   </View>;
 }
 
@@ -98,7 +98,7 @@ function Composition({ readout: r }: { readout: PeriodReadout }) {
         <G transform="rotate(-90 69 69)">{r.categories.map((c) => { const length = c.seconds / r.totalSeconds * circumference, start = offset; offset += length; return <Circle key={c.category} cx={69} cy={69} r={48} fill="none" stroke={palette[c.category]} strokeWidth={14} strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-start} />; })}</G>
       </Svg>
     </View>
-    <View style={styles.categoryList}>{r.categories.map((c) => <View key={c.category} style={styles.categoryRow}><View style={[styles.categoryDot, { backgroundColor: palette[c.category] }]} /><Text style={styles.categoryLabel}>{activityCategoryLabels[c.category]}</Text><Text style={styles.categoryValue}>{duration(c.seconds)} · {Math.round(c.seconds / r.totalSeconds * 100)}%</Text></View>)}<Text style={styles.note}>Tool categories describe captured use, not whether it was worthwhile. Review-flagged computer/dates are excluded.</Text></View>
+    <View style={styles.categoryList}>{r.categories.map((c) => <View key={c.category} style={styles.categoryRow}><View style={[styles.categoryDot, { backgroundColor: palette[c.category] }]} /><Text style={styles.categoryLabel}>{activityCategoryLabels[c.category]}</Text><Text style={styles.categoryValue}>{duration(c.seconds)} · {Math.round(c.seconds / r.totalSeconds * 100)}%</Text></View>)}<Text style={styles.note}>Based on verified days · tap Why these period insights? for details.</Text></View>
   </View>;
 }
 

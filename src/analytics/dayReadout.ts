@@ -3,6 +3,7 @@ import type { DigitalActivityRule, DigitalActivityCategory, DesktopUsageApplicat
 import { clipDigitalSession, isUnverifiedOvernightForeground, normalizeDigitalSessions } from '../reconstruction/digitalSessionNormalizer';
 
 export const activityCategoryLabels: Record<DigitalActivityCategory, string> = { creation: 'Creation tools', communication: 'Communication tools', learning: 'Learning tools', entertainment: 'Entertainment apps', browser: 'Browsing', ai_assistance: 'AI tools', other: 'Other applications' };
+export function categoryPhrase(category: DigitalActivityCategory) { return category === 'ai_assistance' ? 'AI tools' : activityCategoryLabels[category].toLowerCase(); }
 export const browserApplications = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'safari']);
 export type DaySession = ReturnType<typeof normalizeDigitalSessions>[number];
 export interface DayDeviceReadout {
@@ -54,10 +55,10 @@ function readNormalizedDay(eligible: RawObservation[], normalized: DaySession[],
     const apps = new Map<string, { name: string; seconds: number }>();
     for (const s of local) { const a = apps.get(s.applicationId) ?? { name: s.applicationName, seconds: 0 }; a.seconds += s.durationSeconds; apps.set(s.applicationId, a); }
     const top = [...apps.values()].sort((a, b) => b.seconds - a.seconds)[0];
-    const headline = warning ? 'This recording needs a closer look.' : dominated ? `${activityCategoryLabels[leading[0]]} dominated this computer’s recorded activity.` : 'Your recorded activity was spread across applications.';
-    const summary = warning ? 'The records remain visible below. Behavioural interpretation is held back for this computer on this date.' : `${top.name} accounted for ${duration(top.seconds)} of ${duration(totalSeconds)} captured foreground time. ${dominated ? `${Math.round(leading[1] / totalSeconds * 100)}% fell into ${activityCategoryLabels[leading[0]].toLowerCase()}.` : 'No activity type clearly dominated.'}`;
+    const headline = warning ? 'This recording needs a closer look.' : dominated ? `${activityCategoryLabels[leading[0]]} drove your day.` : 'Your time was split across tools.';
+    const summary = warning ? 'Raw sessions are still below, but insights are paused until this recording looks clean.' : `${top.name} led with ${duration(top.seconds)} of ${duration(totalSeconds)}${dominated ? ` (${Math.round(leading[1] / totalSeconds * 100)}% in ${categoryPhrase(leading[0])}).` : ', with no single category taking over.'}`;
     return { deviceId, label, role: device?.role, sessions: local, totalSeconds, elapsedSeconds, firstAt, lastAt, headline, summary, warning, browserSeconds, attributedBrowserSeconds, workSeconds, declaredWorkSeconds, usage: usageForSessions(local, device),
-      evidence: `Captured between ${clock(firstAt)} and ${clock(lastAt)} on ${label}. Browser destinations replace matching browser-process time, not add to it. Tool categories are interpretations; work-purpose rules are your context. Gaps between sessions do not establish inactivity.`,
+      evidence: `Captured ${clock(firstAt)}–${clock(lastAt)} on ${label} (device scope only, not your whole day). Website domains replace matching browser-process time rather than adding to it. Categories and work tags reflect rules, not a productivity score. Blank gaps are unrecorded time, not proven inactivity.`,
       observationIds: [...new Set(local.flatMap((s) => s.observationIds))] };
   }).sort((a, b) => b.totalSeconds - a.totalSeconds);
   const legacyExcluded = eligible.filter((o) => Date.parse(o.startedAt) < through && Date.parse(o.endedAt ?? o.capturedAt) > +start && isUnverifiedOvernightForeground(o, Date.parse(o.startedAt), Date.parse(o.endedAt ?? o.capturedAt))).length;

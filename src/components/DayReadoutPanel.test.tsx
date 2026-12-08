@@ -20,10 +20,10 @@ const device: DeviceRecord = { id: 'pc', label: 'Personal PC', role: 'personal',
 const source: RawObservation = { id: 'record', deviceId: 'pc', source: 'desktop', kind: 'desktop_foreground', startedAt: '2026-10-10T09:00:00Z', endedAt: '2026-10-10T10:00:00Z', capturedAt: '2026-10-10T10:00:00Z', quality: 1, payload: { application: 'ChatGPT', activityState: 'active', sampleCount: 720 } };
 const day = buildDayReadout([source], [device], [], '2026-10-10', new Date('2026-10-11T12:00:00Z'));
 describe('day readout and optional context presentation', () => {
-  it('leads with a computer-qualified insight and an explicitly unknown gap', () => {
+  it('leads with a direct insight and keeps caveats inside Why this?', () => {
     const html = renderToStaticMarkup(createElement(DayReadoutPanel, { readout: day }));
-    expect(html).toContain('AI tools dominated'); expect(html).toContain('not your whole day');
-    expect(html).toContain('blank areas are unknown'); expect(html).toContain('Explore captured sessions (1)');
+    expect(html).toContain('AI tools drove your day'); expect(html).toContain('Personal PC');
+    expect(html).toContain('Gaps are unrecorded time'); expect(html).toContain('Explore captured sessions (1)');
     expect(html).toContain('aria-expanded="false"'); expect(html).not.toContain('supporting observations.');
   });
   it('keeps optional purpose questions closed until invited', () => {
@@ -38,7 +38,7 @@ describe('day readout and optional context presentation', () => {
     const readout = buildDayReadout([source, { ...source, id: 'overlap', payload: { ...source.payload, application: 'chrome' } }], [device], [], '2026-10-10', new Date('2026-10-11T12:00:00Z'));
     const html = renderToStaticMarkup(createElement(DayReadoutPanel, { readout }));
     expect(html).toContain('closer look'); expect(html).toContain('Overlapping'); expect(html).toContain('Explore captured sessions (2)');
-    expect(html).not.toContain('browser time has an active'); expect(html).not.toContain('dominated this computer');
+    expect(html).not.toContain('mapped to specific sites'); expect(html).not.toContain('drove your day');
   });
   it('does not present a manufactured readout for an empty day', () => {
     expect(renderToStaticMarkup(createElement(DayReadoutPanel, { readout: { ...day, devices: [] } }))).toBe('');

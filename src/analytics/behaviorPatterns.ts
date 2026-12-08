@@ -121,8 +121,8 @@ function personalChanges(sessions: NormalizedDigitalSession[], deviceId: string,
   return findPersonalEngagementChanges(sessions, now).map((change) => ({
     id: `pattern:personal-change:${deviceId}:${change.applicationId}`, family: 'personal_change', deviceId,
     claimKey: `pattern:personal-change:${deviceId}:${change.applicationId}:${change.direction}`,
-    title: `Your recent ${change.applicationName} time is ${change.direction} hands-on than usual.`,
-    summary: `On your last three eligible recorded days, recent-input share was a typical ${Math.round(change.recentShare * 100)}%, versus ${Math.round(change.usualShare * 100)}% on earlier matching weekdays. This is a change in how you use this application, not just more or fewer hours.`,
+    title: `Your recent ${change.applicationName} sessions are ${change.direction} hands-on.`,
+    summary: `Across your last three days, hands-on input hit ${Math.round(change.recentShare * 100)}% vs. your usual ${Math.round(change.usualShare * 100)}% on matching weekdays.`,
     maturity: change.baselineDays.length >= 15 ? 'established' : 'emerging',
     sampleDays: change.baselineDays.length + change.recentDays.length,
     evidenceDays: [...change.baselineDays, ...change.recentDays].sort(), observationIds: change.observationIds,
@@ -239,8 +239,8 @@ function timingWindow(sessions: NormalizedDigitalSession[], deviceId: string, wo
   const mature = substantial.length >= 15 && daySpan(work) >= 21;
   return {
     id: `pattern:${workOnly ? 'work' : 'digital'}-window:${deviceId}`, family: workOnly ? 'work_window' : 'digital_window', deviceId,
-    title: `Your ${subject} gravitates to ${clock(strongest.hour)}–${clock(strongest.hour + 2)}.`,
-    summary: `That window contains a typical ${Math.round(strongest.share * 100)}% of your recorded ${subject} on this device, repeating on ${strongest.count} of ${substantial.length} substantial recorded days.`,
+    title: `Most of your ${subject} happens between ${clock(strongest.hour)} and ${clock(strongest.hour + 2)}.`,
+    summary: `That two-hour block captures ~${Math.round(strongest.share * 100)}% of your ${subject}, holding true on ${strongest.count} of ${substantial.length} days.`,
     maturity: mature ? 'established' : 'emerging', sampleDays: substantial.length,
     observationIds: substantial.flat().flatMap((item) => item.observationIds),
     claimKey: `pattern:${workOnly ? 'work' : 'digital'}-window:${deviceId}:${clock(strongest.hour)}–${clock(strongest.hour + 2)}`,
@@ -272,8 +272,8 @@ function engagementCompression(sessions: NormalizedDigitalSession[], deviceId: s
     const name = local[0].applicationName;
     results.push({
       id: `pattern:engagement:${deviceId}:${applicationId}`, family: 'engagement_compression', deviceId,
-      title: `Longer ${name} days are less hands-on.`,
-      summary: `On shorter days (${Math.round(shortTime / 60)} min typical), ${Math.round(shortShare * 100)}% of qualified time includes recent input. On longer days (${Math.round(longTime / 60)} min), that falls to ${Math.round(longShare * 100)}%. More elapsed time is not the same as more active engagement.`,
+      title: `Longer ${name} sessions lose hands-on momentum.`,
+      summary: `On shorter days (~${Math.round(shortTime / 60)}m), you're actively typing or clicking ${Math.round(shortShare * 100)}% of the time. On longer days (~${Math.round(longTime / 60)}m), active engagement drops to ${Math.round(longShare * 100)}%.`,
       maturity: days.length >= 20 && daySpan(local) >= 28 ? 'established' : 'emerging', sampleDays: days.length,
       observationIds: days.flatMap((day) => day.items.flatMap((item) => item.observationIds)),
       claimKey: `pattern:engagement:${deviceId}:${applicationId}`,
@@ -317,8 +317,8 @@ function eveningMorning(sessions: NormalizedDigitalSession[], deviceId: string):
   if (otherShare - lateShare < 0.2) return null;
   return {
     id: `pattern:evening-morning:${deviceId}`, family: 'evening_morning', deviceId,
-    title: 'After late entertainment, mornings are less hands-on.',
-    summary: `After 30+ minutes of entertainment past 22:00, next-morning work is ${Math.round(lateShare * 100)}% hands-on, versus ${Math.round(otherShare * 100)}% after other recorded evenings. This is a recurring evening-to-morning association worth watching.`,
+    title: 'Late-night entertainment drags down next-morning focus.',
+    summary: `After 30+ minutes of entertainment past 22:00, your morning work drops to ${Math.round(lateShare * 100)}% hands-on — compared to ${Math.round(otherShare * 100)}% after quieter evenings.`,
     maturity: late.length >= 10 && other.length >= 10 ? 'established' : 'emerging', sampleDays: late.length + other.length,
     observationIds: [...late, ...other].flatMap((pair) => pair.items.flatMap((item) => item.observationIds)),
     claimKey: `pattern:evening-morning:${deviceId}`,

@@ -14,24 +14,25 @@ const now = new Date('2026-10-11T12:00:00Z');
 const audit = buildDigitalAudit([], [], [], '30d', now);
 const readout = buildPatternReadout(audit, [], [], [], now);
 describe('scope and passive-first browsing presentation', () => {
-  it('places the single-computer boundary plainly in the UI', () => {
+  it('renders a compact scope bar with device context and latest capture', () => {
     const device = { id: 'pc', label: 'Personal PC', role: 'personal' as const, deviceClass: 'computer' as const, platform: 'windows' as const, createdAt: '', updatedAt: '' };
-    const html = renderToStaticMarkup(createElement(DeviceObservationScope, { devices: [device], selected: 'pc', onSelect: vi.fn(), latestCapture: '2026-10-01T12:00:00Z' }));
-    expect(html).toContain('not your entire day'); expect(html).toContain('Personal PC · personal'); expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('Latest stored capture'); expect(html).toContain('does not prove current collection');
+    const second = { ...device, id: 'work', label: 'Work laptop', role: 'work' as const };
+    const html = renderToStaticMarkup(createElement(DeviceObservationScope, { devices: [device, second], selected: 'pc', onSelect: vi.fn(), latestCapture: '2026-10-01T12:00:00Z' }));
+    expect(html).toContain('Personal PC · personal'); expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('Latest data:');
   });
-  it('does not expose questions by default or claim live status from pairing', () => {
+  it('does not expose questions by default and keeps browsing panel concise', () => {
     const html = renderToStaticMarkup(createElement(BrowserMeaningPanel, { readout, audit, rules: [], integration: { available: true, paired: true, pairedAt: null, lastObservedAt: null, connectedBrowserCount: 1, browsers: [] }, onSave: vi.fn() }));
-    expect(html).toContain('optional'); expect(html).not.toContain('What do you usually use');
-    expect(html).toContain('Pairing alone does not prove current capture'); expect(html).toContain('not whether the time was worthwhile');
+    expect(html).toContain('optional'); expect(html).not.toContain('What is ');
+    expect(html).toContain('1 browser(s) paired');
   });
-  it('shows a device-qualified recording warning and no claim the source history was erased', () => {
+  it('shows a concise recording check card without erasing raw history', () => {
     const html = renderToStaticMarkup(createElement(PatternReadoutPanel, { readout: { ...readout, warnings: [{ deviceId: 'pc', deviceLabel: 'Personal PC', dayId: '2026-10-09', reason: 'Long recording.' }] } }));
-    expect(html).toContain('1 day needs a recording check'); expect(html).toContain('history is preserved'); expect(html).toContain('held back');
-    expect(html).toContain('Inspect recording notes'); expect(html).not.toContain('Personal PC · 2026-10-09');
+    expect(html).toContain('1 day needs a recording check'); expect(html).toContain('History is kept intact'); expect(html).toContain('held out');
+    expect(html).toContain('Inspect notes'); expect(html).not.toContain('Personal PC · 2026-10-09');
   });
   it('keeps flagged raw browsing totals separate from the default interpretation', () => {
     const html = renderToStaticMarkup(createElement(BrowserMeaningPanel, { readout: { ...readout, warnings: [{ deviceId: 'pc', deviceLabel: 'Personal PC', dayId: '2026-10-09', reason: 'Long recording.' }] }, audit, rules: [] }));
-    expect(html).toContain('Inspect raw website totals'); expect(html).toContain('Interpretations and optional questions exclude flagged days');
+    expect(html).toContain('Inspect raw website totals'); expect(html).toContain('Insights exclude flagged days');
   });
 });

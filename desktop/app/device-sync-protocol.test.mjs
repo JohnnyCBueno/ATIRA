@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptDevicePairingCode, createDevicePairingOffer, decryptDeviceSnapshot, encryptDeviceSnapshot, makeDesktopSyncSnapshot, validateDesktopSyncSnapshot } from './device-sync-protocol.mjs';
+import { acceptDevicePairingCode, createDevicePairingOffer, decryptDeviceSnapshot, encryptDeviceSnapshot, makeDesktopSyncSnapshot, makeMultiSourceSyncSnapshot, validateDesktopSyncSnapshot, validateMultiSourceSyncSnapshot } from './device-sync-protocol.mjs';
 
 const now = Date.parse('2026-10-01T12:00:00Z');
 export function snapshot(id = 'device-B') {
@@ -70,4 +70,53 @@ test('paired snapshots preserve only supported primary sampling continuity metad
   const invalid = snapshot(); invalid.observations[0].payload.sampleContinuity = 'probably';
   assert.throws(() => validateDesktopSyncSnapshot(invalid), /continuity/);
   assert.doesNotThrow(() => validateDesktopSyncSnapshot(snapshot())); // legacy captures remain eligible imports, not assumed verified
+});
+
+test('protocol v2 multi-source AES-GCM round trip syncs iPhone Health, Location stays, Phone apps, Place labels, and Focus config while stripping private fields', () => {
+  const at = new Date(now).toISOString();
+  const iphone = { id: 'iphone-1', deviceClass: 'phone', platform: 'ios', label: 'iPhone 15', role: 'personal', createdAt: at, updatedAt: at };
+  const collectors = [
+    { id: 'ios-apps', deviceId: iphone.id, source: 'phone', provider: 'ios_device_activity_monitor', label: 'iPhone apps', createdAt: at, updatedAt: at },
+    { id: 'ios-hk', deviceId: iphone.id, source: 'health', provider: 'apple_healthkit', label: 'Apple Health', createdAt: at, updatedAt: at },
+    { id: 'ios-loc', deviceId: iphone.id, source: 'location', provider: 'background_geolocation', label: 'Phone location', createdAt: at, updatedAt: at },
+  ];
+  const rawState = {
+    devices: [iphone],
+    collectors,
+    observations: [
+      { id: 'ios-app-1', deviceId: iphone.id, collectorId: 'ios-apps', source: 'phone', kind: 'app_foreground', startedAt: new Date(now - 600000).toISOString(), endedAt: at, capturedAt: at, quality: 0.85, payload: { application: 'Instagram', appId: 'instagram', activityState: 'active', durationSeconds: 600, windowTitle: 'MUST_BE_STRIPPED' } },
+      { id: 'ios-report-only', deviceId: iphone.id, collectorId: 'ios-apps', source: 'phone', kind: 'app_foreground', startedAt: new Date(now - 600000).toISOString(), endedAt: at, capturedAt: at, quality: 1, payload: { application: 'Hidden', dataResidency: 'report_extension_only' } },
+      { id: 'hk-hr-1', deviceId: iphone.id, collectorId: 'ios-hk', source: 'health', kind: 'health_sample', startedAt: at, capturedAt: at, quality: 0.95, payload: { metric: 'heart_rate', bpm: 68, provider: 'apple_healthkit' } },
+    ],
+    locationSegments: [
+      { id: 'seg-real-1', dayId: '2026-10-01', kind: 'stay', startedAt: new Date(now - 3600000).toISOString(), endedAt: at, durationMinutes: 60, distanceMetres: 0, confidence: 0.95, sampleCount: 10, origin: 'real', points: [] },
+      { id: 'seg-synth-1', dayId: '2026-10-01', kind: 'stay', startedAt: new Date(now - 3600000).toISOString(), endedAt: at, durationMinutes: 60, distanceMetres: 0, confidence: 0.95, sampleCount: 10, origin: 'synthetic', points: [] },
+    ],
+    placeLabels: { 'place-3': 'Gym' },
+    iosFocusConfig: { authorizationState: 'approved', linkedSlots: [], schedules: [], activeSession: null, updatedAt: at },
+  };
+
+  const exported = makeMultiSourceSyncSnapshot(rawState, { device: iphone, collectors });
+  assert.equal(exported.version, 2);
+  assert.equal(exported.observations.length, 2); // report_extension_only stripped
+  assert.equal(exported.locationSegments.length, 1); // synthetic segment stripped
+  assert.ok(!JSON.stringify(exported).includes('MUST_BE_STRIPPED'));
+
+  const { offer, code } = createDevicePairingOffer('windows-pc-1', now);
+  const peer = acceptDevicePairingCode(code, iphone.id, now);
+  const { file } = encryptDeviceSnapshot(peer, exported, now);
+  assert.equal(JSON.parse(file).protocol, 'atira-multi-source-sync');
+  assert.equal(JSON.parse(file).version, 2);
+  assert.ok(!file.includes('Instagram'));
+  assert.ok(!file.includes('Gym'));
+
+  const decrypted = decryptDeviceSnapshot(file, { offers: [offer], peers: [], revokedPairIds: [] }, 'windows-pc-1', now);
+  assert.equal(decrypted.snapshot.version, 2);
+  assert.equal(decrypted.snapshot.placeLabels['place-3'], 'Gym');
+  assert.equal(decrypted.snapshot.locationSegments[0].id, 'seg-real-1');
+
+  // Protocol v2 still rejects mismatched collector source / spoofed origin
+  const bad = structuredClone(exported);
+  bad.observations[0].collectorId = 'ios-hk';
+  assert.throws(() => validateMultiSourceSyncSnapshot(bad), /Invalid synchronized observation/);
 });

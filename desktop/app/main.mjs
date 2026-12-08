@@ -74,7 +74,7 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: '#F5F1E9',
     icon: iconPath,
-    show: false,
+    show: isDevelopment,
     webPreferences: {
       preload: path.join(appRoot, 'desktop', 'app', 'preload.cjs'),
       contextIsolation: true,
@@ -83,6 +83,18 @@ function createWindow() {
     },
   });
   mainWindow.removeMenu();
+  if (isDevelopment) {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const key = input.key.toLowerCase();
+      if (input.type === 'keyDown' && (input.key === 'F5' || ((input.control || input.meta) && key === 'r'))) {
+        event.preventDefault();
+        mainWindow?.webContents.reloadIgnoringCache();
+      } else if (input.type === 'keyDown' && (input.key === 'F12' || ((input.control || input.meta) && input.shift && key === 'i'))) {
+        event.preventDefault();
+        mainWindow?.webContents.toggleDevTools();
+      }
+    });
+  }
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedRendererUrl(url, desktopUrl)) event.preventDefault();
   });
@@ -90,7 +102,10 @@ function createWindow() {
     if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
   mainWindow.on('close', (event) => {
     if (isQuitting) return;
     event.preventDefault();

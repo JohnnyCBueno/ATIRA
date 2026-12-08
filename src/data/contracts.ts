@@ -2,6 +2,7 @@ import { DayRecord, DeviceClass, DevicePlatform, DigitalActivityRule, EvidenceSo
 import type { PatternRecord } from '../analytics/behaviorPatterns';
 import type { PairedDeviceImport } from './deviceSync';
 import type { ExplanationKind } from '../ontology/behaviorExplanationEngine';
+import type { IosFocusConfig } from '../focus/iosFocusModel';
 
 export type ObservationKind =
   | 'location_sample'
@@ -133,6 +134,11 @@ export interface RepositoryDiagnostics {
   activityRuleCount: number;
 }
 
+export interface DiscoveryFeedbackEntry {
+  answer: 'fits' | 'does_not_fit';
+  createdAt: string;
+}
+
 export interface TimelineRepository {
   mergePairedDeviceSnapshot?(incoming: PairedDeviceImport, options?: { restoreRemovedDevice: boolean }): Promise<{ imported: number; deleted: number; replay: boolean }>;
   removePairedDevice?(deviceId: string): Promise<void>;
@@ -160,10 +166,16 @@ export interface TimelineRepository {
   replacePatternRecords(records: PatternRecord[]): Promise<void>;
   setPatternFeedback(id: string, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
   setExplanationFeedback(patternId: string, explanationId: ExplanationKind, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
+  listPlaceLabels?(): Promise<Record<string, string>>;
+  setPlaceLabel?(placeId: string, label: string | null): Promise<void>;
+  listDiscoveryFeedback?(): Promise<Record<string, DiscoveryFeedbackEntry>>;
+  setDiscoveryFeedback?(discoveryId: string, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
+  getIosFocusConfig?(): Promise<IosFocusConfig | null>;
+  saveIosFocusConfig?(config: IosFocusConfig): Promise<void>;
   getDiagnostics(): Promise<RepositoryDiagnostics>;
 }
 
-export const DATABASE_SCHEMA_VERSION = 9;
+export const DATABASE_SCHEMA_VERSION = 10;
 
 export const initialCollectorStatuses: CollectorStatus[] = [
   {
