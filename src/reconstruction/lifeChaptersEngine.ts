@@ -1,7 +1,7 @@
 import type { DeviceRecord, LocationSegmentRecord, RawObservation } from '../data/contracts';
 import type { DigitalActivityRule } from '../domain/types';
 import type { KnownPlaceClusteringResult } from './knownPlaceEngine';
-import { normalizeDigitalApplication, normalizeDigitalDomain } from './digitalActivityClassifier';
+import { extractCleanDigitalIntervals } from './digitalIntervalExtractor';
 
 export type LifeChapterKind = 'sleep' | 'stay' | 'journey' | 'workout' | 'digital_block';
 
@@ -232,58 +232,24 @@ export function buildLifeDayFusion(input: {
   const awakeHrPool = (nonWorkoutAwakeHr.length > 0 ? nonWorkoutAwakeHr : awakeHrPoints).map((p) => p.bpm).sort((a, b) => a - b);
   const awakeHeartRateMedianBpm = awakeHrPool.length > 0 ? Math.round(median(awakeHrPool)) : null;
 
-  // 3. Extract Device-Qualified Digital Slices clipped to dayId
-  const digitalSlices: DigitalSlice[] = [];
-  for (const obs of eligible) {
-    if (!['desktop_foreground', 'browser_foreground', 'app_foreground'].includes(obs.kind)) continue;
-    const stateStr = typeof obs.payload.activityState === 'string' ? obs.payload.activityState : '';
-    if (stateStr && stateStr !== 'active' && stateStr !== 'passive') continue;
-    if (obs.payload.dataResidency === 'report_extension_only') continue;
-
-    const rawStartMs = Date.parse(obs.startedAt);
-    const rawEndMs = Date.parse(obs.endedAt ?? obs.capturedAt);
-    if (!Number.isFinite(rawStartMs) || !Number.isFinite(rawEndMs) || rawEndMs <= rawStartMs) continue;
-    const startMs = Math.max(dayStartMs, rawStartMs);
-    const endMs = Math.min(dayEndMs, rawEndMs);
-    if (endMs <= startMs) continue;
-
-    const durationMinutes = (endMs - startMs) / 60_000;
-    if (durationMinutes < 0.25) continue;
-
-    const deviceId = obs.deviceId ?? `legacy-${obs.source}-device`;
-    const domain = obs.kind === 'browser_foreground' && typeof obs.payload.domain === 'string'
-      ? normalizeDigitalDomain(obs.payload.domain)
-      : '';
-    const rawApp = typeof obs.payload.application === 'string' ? obs.payload.application.trim() : '';
-    const appId = domain ? `web:${domain}` : (typeof obs.payload.appId === 'string' && obs.payload.appId ? obs.payload.appId.toLowerCase() : normalizeDigitalApplication(rawApp));
-    if (!appId || ['atira', 'electron', 'explorer', 'searchhost', 'lockapp'].includes(appId)) continue;
-    const deviceAppKey = `${deviceId}:${appId}`;
-    if (excludedKeys.has(deviceAppKey)) continue;
-
-    const fraction = (endMs - startMs) / (rawEndMs - rawStartMs);
-    const hasExplicit = typeof obs.payload.interactiveSeconds === 'number' || typeof obs.payload.passiveSeconds === 'number';
-    const interactiveMinutes = hasExplicit
-      ? (Number(obs.payload.interactiveSeconds ?? 0) * fraction) / 60
-      : (stateStr === 'active' ? durationMinutes : 0);
-    const measuredEngagementMinutes = hasExplicit
-      ? ((Number(obs.payload.interactiveSeconds ?? 0) + Number(obs.payload.passiveSeconds ?? 0)) * fraction) / 60
-      : (stateStr === 'active' || stateStr === 'passive' ? durationMinutes : 0);
-
-    digitalSlices.push({
-      id: obs.id,
-      deviceId,
-      deviceLabel: deviceLabelById.get(deviceId) ?? (obs.source === 'phone' ? 'Phone' : 'Computer'),
-      source: obs.source === 'phone' ? 'phone' : 'desktop',
-      appId,
-      appName: aliasByKey.get(deviceAppKey) ?? (domain || rawApp || appId),
-      startMs,
-      endMs,
-      durationMinutes,
-      interactiveMinutes,
-      measuredEngagementMinutes,
-    });
-  }
-  digitalSlices.sort((a, b) => a.startMs - b.startMs);
+  // 3. Extract Device-Qualified, Chrome-Deduplicated Digital Slices clipped to dayId
+  const digitalSlices: DigitalSlice[] = extractCleanDigitalIntervals(eligible, devices, rules, {
+    minDurationMinutes: 0.25,
+    clipStartMs: dayStartMs,
+    clipEndMs: dayEndMs,
+  }).map((item) => ({
+    id: item.id,
+    deviceId: item.deviceId,
+    deviceLabel: item.deviceLabel,
+    source: item.source,
+    appId: item.appId,
+    appName: item.appName,
+    startMs: item.startMs,
+    endMs: item.endMs,
+    durationMinutes: item.durationMinutes,
+    interactiveMinutes: item.interactiveMinutes,
+    measuredEngagementMinutes: item.measuredMinutes,
+  }));
 
   // 4. Extract real Location segments overlapping dayId
   const daySegments = locationSegments

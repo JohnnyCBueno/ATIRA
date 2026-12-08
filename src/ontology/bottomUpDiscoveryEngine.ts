@@ -1,7 +1,7 @@
 import type { DeviceRecord, DiscoveryFeedbackEntry, LocationSegmentRecord, RawObservation } from '../data/contracts';
 import type { DigitalActivityRule } from '../domain/types';
 import type { KnownPlaceClusteringResult } from '../reconstruction/knownPlaceEngine';
-import { normalizeDigitalApplication, normalizeDigitalDomain } from '../reconstruction/digitalActivityClassifier';
+import { extractCleanDigitalIntervals } from '../reconstruction/digitalIntervalExtractor';
 import { stableHash } from './utils';
 
 export type DiscoveryMaturity = 'early_signal' | 'emerging' | 'established';
@@ -982,54 +982,20 @@ function discoverAppPhysiologyShifts(
 }
 
 function extractDigitalIntervals(observations: RawObservation[], devices: DeviceRecord[], rules: DigitalActivityRule[]): DigitalInterval[] {
-  const deviceLabelById = new Map(devices.map((d) => [d.id, d.label]));
-  const excludedKeys = new Set(rules.filter((r) => r.excluded).map((r) => `${r.deviceId}:${r.applicationId}`));
-  const aliasByKey = new Map(rules.filter((r) => r.alias).map((r) => [`${r.deviceId}:${r.applicationId}`, r.alias!]));
-  const intervals: DigitalInterval[] = [];
-
-  for (const obs of observations) {
-    if (!['desktop_foreground', 'browser_foreground', 'app_foreground'].includes(obs.kind)) continue;
-    const stateStr = typeof obs.payload.activityState === 'string' ? obs.payload.activityState : '';
-    if (stateStr && stateStr !== 'active' && stateStr !== 'passive') continue;
-    if (obs.payload.dataResidency === 'report_extension_only') continue;
-    const startMs = Date.parse(obs.startedAt);
-    const endMs = Date.parse(obs.endedAt ?? obs.capturedAt);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
-    const durationMinutes = (endMs - startMs) / 60_000;
-    if (durationMinutes < 0.5 || durationMinutes > 16 * 60) continue;
-
-    const deviceId = obs.deviceId ?? `legacy-${obs.source}-device`;
-    const domain = obs.kind === 'browser_foreground' && typeof obs.payload.domain === 'string'
-      ? normalizeDigitalDomain(obs.payload.domain)
-      : '';
-    const rawApp = typeof obs.payload.application === 'string' ? obs.payload.application.trim() : '';
-    const appId = domain ? `web:${domain}` : (typeof obs.payload.appId === 'string' && obs.payload.appId ? obs.payload.appId.toLowerCase() : normalizeDigitalApplication(rawApp));
-    if (!appId || ['atira', 'electron', 'explorer', 'searchhost', 'lockapp'].includes(appId)) continue;
-    const deviceAppKey = `${deviceId}:${appId}`;
-    if (excludedKeys.has(deviceAppKey)) continue;
-
-    const hasExplicitEngagement = typeof obs.payload.interactiveSeconds === 'number' || typeof obs.payload.passiveSeconds === 'number';
-    const interactiveSec = typeof obs.payload.interactiveSeconds === 'number' && Number.isFinite(obs.payload.interactiveSeconds) ? obs.payload.interactiveSeconds : 0;
-    const passiveSec = typeof obs.payload.passiveSeconds === 'number' && Number.isFinite(obs.payload.passiveSeconds) ? obs.payload.passiveSeconds : 0;
-    const interactiveMinutes = hasExplicitEngagement ? interactiveSec / 60 : (stateStr === 'active' ? durationMinutes : 0);
-    const measuredEngagementMinutes = hasExplicitEngagement ? (interactiveSec + passiveSec) / 60 : (stateStr === 'active' || stateStr === 'passive' ? durationMinutes : 0);
-    const appName = aliasByKey.get(deviceAppKey) ?? (domain || rawApp || appId);
-    intervals.push({
-      id: obs.id,
-      deviceId,
-      deviceLabel: deviceLabelById.get(deviceId) ?? (obs.source === 'phone' ? 'Phone' : 'Computer'),
-      appId,
-      deviceAppKey,
-      appName,
-      startMs,
-      endMs,
-      durationMinutes,
-      interactiveMinutes,
-      measuredEngagementMinutes,
-      source: obs.source === 'phone' ? 'phone' : 'desktop',
-    });
-  }
-  return intervals;
+  return extractCleanDigitalIntervals(observations, devices, rules, { minDurationMinutes: 0.5 }).map((item) => ({
+    id: item.id,
+    deviceId: item.deviceId,
+    deviceLabel: item.deviceLabel,
+    appId: item.appId,
+    deviceAppKey: item.deviceAppKey,
+    appName: item.appName,
+    startMs: item.startMs,
+    endMs: item.endMs,
+    durationMinutes: item.durationMinutes,
+    interactiveMinutes: item.interactiveMinutes,
+    measuredEngagementMinutes: item.measuredMinutes,
+    source: item.source,
+  }));
 }
 
 function extractHeartRateSamples(observations: RawObservation[]): HeartRateSample[] {

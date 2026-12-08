@@ -48,7 +48,7 @@ describe('IosFocusAndLinkingPanel', () => {
     expect(html).toContain('1 / 12');
     expect(html).toContain('SHIELD ACTIVE');
     expect(html).toContain('Flow block');
-    expect(html).toContain('5m · 10m · 20m · 35m · 60m · 90m · 120m');
+    expect(html).toContain('Tracked passively in 3-hour blocks');
     expect(html).toContain('End early');
   });
 });

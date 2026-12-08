@@ -20,7 +20,7 @@ import {
   upsertFocusSchedule,
 } from '../focus/iosFocusModel';
 import { FamilyControlsCapability, getIosFamilyControlsBridge } from '../focus/iosFamilyControlsBridge';
-import { colours, createAppStyles, radius } from '../theme';
+import { colours, createAppStyles, radius, useTheme } from '../theme';
 
 interface Props {
   config: IosFocusConfig;
@@ -54,6 +54,7 @@ const TIME_PRESETS: { label: string; startMinute: number; endMinute: number }[] 
 ];
 
 export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
+  const { palette, mode } = useTheme();
   const [capability, setCapability] = useState<FamilyControlsCapability | null>(null);
   const [customAppName, setCustomAppName] = useState('');
   const [quickMode, setQuickMode] = useState<FocusEnforcementMode>('shield_block');
@@ -189,10 +190,10 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
   return (
     <View style={styles.root}>
       {/* Honest platform & Apple 20-schedule budget banner */}
-      <View style={styles.heroCard}>
+      <View style={[styles.heroCard, { backgroundColor: mode === 'dark' ? '#121822' : '#172320', borderWidth: 1, borderColor: mode === 'dark' ? palette.lineStrong : 'transparent' }]}>
         <View style={styles.heroTopRow}>
-          <Text style={styles.heroEyebrow}>IPHONE · FOCUS & APP CONTROLS</Text>
-          <View style={[styles.statusPill, capability?.supported && styles.statusPillLive]}>
+          <Text style={[styles.heroEyebrow, { color: palette.moss }]}>IPHONE · FOCUS & APP CONTROLS</Text>
+          <View style={[styles.statusPill, { backgroundColor: capability?.supported ? palette.moss : 'rgba(255,255,255,0.08)' }]}>
             <Text style={[styles.statusPillText, capability?.supported && styles.statusPillTextLive]}>
               {capability?.supported ? 'IPHONE CONNECTED' : 'PLANNING MODE · SYNCS TO IPHONE'}
             </Text>
@@ -210,8 +211,8 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
             <Text style={styles.budgetCount}>{budget.totalUsedSchedules} / {budget.appleHardLimit} slots used · {budget.remainingFocusSlots} free</Text>
           </View>
           <View style={styles.budgetTrack}>
-            <View style={[styles.budgetPassiveFill, { width: `${(budget.passiveScheduleCount / budget.appleHardLimit) * 100}%` }]} />
-            <View style={[styles.budgetFocusFill, { width: `${(budget.activeFocusScheduleCount / budget.appleHardLimit) * 100}%` }]} />
+            <View style={[styles.budgetPassiveFill, { width: `${(budget.passiveScheduleCount / budget.appleHardLimit) * 100}%`, backgroundColor: palette.moss }]} />
+            <View style={[styles.budgetFocusFill, { width: `${(budget.activeFocusScheduleCount / budget.appleHardLimit) * 100}%`, backgroundColor: palette.coral }]} />
           </View>
           <View style={styles.budgetLegend}>
             <Text style={styles.budgetLegendItem}>● {budget.passiveScheduleCount} passive 3-hour windows ({IOS_PASSIVE_WINDOWS[0].label}…)</Text>
@@ -221,31 +222,31 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
       </View>
 
       {feedbackError && (
-        <View style={styles.errorBox}>
-          <Text accessibilityRole="alert" style={styles.errorText}>{feedbackError}</Text>
+        <View style={[styles.errorBox, { backgroundColor: palette.coralSoft, borderColor: palette.coral }]}>
+          <Text accessibilityRole="alert" style={[styles.errorText, { color: palette.coral }]}>{feedbackError}</Text>
         </View>
       )}
 
       {/* 1. Quick Focus Session (real ManagedSettings utility) */}
-      <View style={styles.card}>
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.line }]}>
         <View style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>INSTANT FOCUS</Text>
-            <Text style={styles.cardTitle}>Start a quiet block now</Text>
+            <Text style={[styles.kicker, { color: palette.moss }]}>INSTANT FOCUS</Text>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>Start a quiet block now</Text>
           </View>
-          <View style={styles.modeSwitch}>
-            {(['shield_block', 'gentle_nudge'] as const).map((mode) => {
-              const selected = quickMode === mode;
+          <View style={[styles.modeSwitch, { backgroundColor: palette.surfaceMuted }]}>
+            {(['shield_block', 'gentle_nudge'] as const).map((m) => {
+              const selected = quickMode === m;
               return (
                 <Pressable
-                  key={mode}
+                  key={m}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  onPress={() => setQuickMode(mode)}
-                  style={[styles.modePill, selected && styles.modePillSelected]}
+                  onPress={() => setQuickMode(m)}
+                  style={[styles.modePill, selected && { backgroundColor: palette.ink }]}
                 >
-                  <Text style={[styles.modePillText, selected && styles.modePillTextSelected]}>
-                    {mode === 'shield_block' ? 'Shield' : 'Nudge'}
+                  <Text style={[styles.modePillText, { color: selected ? palette.canvas : palette.inkSoft }]}>
+                    {m === 'shield_block' ? 'Shield' : 'Nudge'}
                   </Text>
                 </Pressable>
               );
@@ -254,9 +255,9 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
         </View>
 
         {sessionLive && config.activeSession ? (
-          <View style={styles.liveSessionBox}>
+          <View style={[styles.liveSessionBox, { backgroundColor: mode === 'dark' ? '#131D22' : '#172320', borderWidth: 1, borderColor: palette.moss }]}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.liveSessionKicker}>
+              <Text style={[styles.liveSessionKicker, { color: palette.moss }]}>
                 {config.activeSession.mode === 'shield_block' ? 'SHIELD ACTIVE' : 'GENTLE NUDGE ACTIVE'} · {remainingMinutes}m LEFT
               </Text>
               <Text style={styles.liveSessionTitle}>{config.activeSession.label}</Text>
@@ -281,10 +282,10 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                 key={preset.label}
                 accessibilityRole="button"
                 onPress={() => handleStartQuickSession(preset.label, preset.minutes)}
-                style={styles.quickButton}
+                style={[styles.quickButton, { backgroundColor: palette.mossSoft, borderColor: palette.lineStrong }]}
               >
-                <Text style={styles.quickMinutes}>{preset.minutes}m</Text>
-                <Text style={styles.quickLabel}>{preset.label}</Text>
+                <Text style={[styles.quickMinutes, { color: palette.moss }]}>{preset.minutes}m</Text>
+                <Text style={[styles.quickLabel, { color: palette.ink }]}>{preset.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -292,17 +293,17 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
       </View>
 
       {/* 2. In-App iPhone App-Linking Onboarding Ritual */}
-      <View style={styles.card}>
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.line }]}>
         <View style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>STEP 1 · IN-APP IPHONE SETUP</Text>
-            <Text style={styles.cardTitle}>Pick your top 8–12 habit-shaping apps</Text>
+            <Text style={[styles.kicker, { color: palette.moss }]}>STEP 1 · IN-APP IPHONE SETUP</Text>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>Pick your top 8–12 habit-shaping apps</Text>
           </View>
-          <View style={styles.slotBadge}>
-            <Text style={styles.slotBadgeText}>{individualSlots.length} / {MAX_INDIVIDUAL_IOS_APP_SLOTS}</Text>
+          <View style={[styles.slotBadge, { backgroundColor: palette.mossSoft }]}>
+            <Text style={[styles.slotBadgeText, { color: palette.moss }]}>{individualSlots.length} / {MAX_INDIVIDUAL_IOS_APP_SLOTS}</Text>
           </View>
         </View>
-        <Text style={styles.cardSubtitle}>
+        <Text style={[styles.cardSubtitle, { color: palette.inkSoft }]}>
           On iPhone, ATIRA binds each app privately through Apple’s FamilyActivityPicker — zero Shortcuts needed. Pick the apps that actually shape your energy, focus, or sleep.
         </Text>
 
@@ -316,9 +317,9 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                 accessibilityRole="button"
                 accessibilityState={{ selected: linked }}
                 onPress={() => handleToggleStarterApp(item.label, item.intent)}
-                style={[styles.starterChip, linked && styles.starterChipSelected]}
+                style={[styles.starterChip, { backgroundColor: linked ? palette.ink : palette.surfaceMuted, borderColor: linked ? palette.ink : palette.line }]}
               >
-                <Text style={[styles.starterChipText, linked && styles.starterChipTextSelected]}>
+                <Text style={[styles.starterChipText, { color: linked ? palette.canvas : palette.ink }]}>
                   {linked ? `✓ ${item.label}` : `+ ${item.label}`}
                 </Text>
               </Pressable>
@@ -332,12 +333,12 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
             value={customAppName}
             onChangeText={setCustomAppName}
             placeholder="Add any other iPhone app (e.g. Duolingo, Kindle, Strava)…"
-            placeholderTextColor={colours.inkSoft}
+            placeholderTextColor={palette.inkSoft}
             onSubmitEditing={handleAddCustomApp}
-            style={styles.textInput}
+            style={[styles.textInput, { borderColor: palette.line, backgroundColor: palette.canvas, color: palette.ink }]}
           />
-          <Pressable accessibilityRole="button" onPress={handleAddCustomApp} style={styles.addButton}>
-            <Text style={styles.addButtonText}>Link app</Text>
+          <Pressable accessibilityRole="button" onPress={handleAddCustomApp} style={[styles.addButton, { backgroundColor: palette.ink }]}>
+            <Text style={[styles.addButtonText, { color: palette.canvas }]}>Link app</Text>
           </Pressable>
         </View>
 
@@ -346,36 +347,38 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
           accessibilityRole="switch"
           accessibilityState={{ checked: Boolean(catchAllSlot) }}
           onPress={handleToggleCatchAll}
-          style={[styles.catchAllRow, catchAllSlot && styles.catchAllRowActive]}
+          style={[styles.catchAllRow, { borderColor: catchAllSlot ? palette.moss : palette.line, backgroundColor: catchAllSlot ? palette.mossSoft : palette.canvas }]}
         >
           <View style={{ flex: 1 }}>
-            <Text style={styles.catchAllTitle}>Include 1 catch-all category slot</Text>
-            <Text style={styles.catchAllBody}>Captures background screen time outside your 12 individual apps without using extra schedules.</Text>
+            <Text style={[styles.catchAllTitle, { color: palette.ink }]}>Include 1 catch-all category slot</Text>
+            <Text style={[styles.catchAllBody, { color: palette.inkSoft }]}>Captures background screen time outside your 12 individual apps without using extra schedules.</Text>
           </View>
-          <Text style={[styles.catchAllStatus, catchAllSlot && styles.catchAllStatusActive]}>
+          <Text style={[styles.catchAllStatus, { color: catchAllSlot ? palette.moss : palette.inkSoft }]}>
             {catchAllSlot ? 'ON' : 'OFF'}
           </Text>
         </Pressable>
 
         {/* Linked slots list */}
         {config.linkedSlots.length > 0 && (
-          <View style={styles.linkedList}>
+          <View style={[styles.linkedList, { borderTopColor: palette.line }]}>
             {config.linkedSlots.map((slot) => {
               const intentInfo = INTENT_META[slot.intent];
+              const intentBg = slot.intent === 'habit_watch' ? palette.amberSoft : slot.intent === 'work_focus' ? palette.mossSoft : slot.intent === 'wind_down' ? palette.indigoSoft : palette.surfaceMuted;
+              const intentColor = slot.intent === 'habit_watch' ? palette.amber : slot.intent === 'work_focus' ? palette.moss : slot.intent === 'wind_down' ? palette.indigo : palette.inkSoft;
               return (
-                <View key={slot.id} style={styles.linkedRow}>
+                <View key={slot.id} style={[styles.linkedRow, { borderBottomColor: palette.line }]}>
                   <View style={{ flex: 1, minWidth: 140 }}>
-                    <Text style={styles.linkedName}>{slot.label}</Text>
-                    <Text style={styles.linkedMeta}>
-                      Ladder: {slot.thresholdLadderMinutes.join('m · ')}m · {slot.pickerBound ? 'iPhone token bound' : 'Ready for iPhone picker'}
+                    <Text style={[styles.linkedName, { color: palette.ink }]}>{slot.label}</Text>
+                    <Text style={[styles.linkedMeta, { color: palette.inkSoft }]}>
+                      Tracked passively in 3-hour blocks · {slot.pickerBound ? 'Linked on iPhone' : 'Ready for iPhone'}
                     </Text>
                   </View>
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => handleCycleIntent(slot.id)}
-                    style={[styles.intentPill, { backgroundColor: intentInfo.bg }]}
+                    style={[styles.intentPill, { backgroundColor: intentBg }]}
                   >
-                    <Text style={[styles.intentText, { color: intentInfo.color }]}>{intentInfo.label}</Text>
+                    <Text style={[styles.intentText, { color: intentColor }]}>{intentInfo.label}</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -383,7 +386,7 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                     onPress={() => void commit(removeLinkedIosAppSlot(config, slot.id))}
                     style={styles.removeButton}
                   >
-                    <Text style={styles.removeButtonText}>Remove</Text>
+                    <Text style={[styles.removeButtonText, { color: palette.coral }]}>Remove</Text>
                   </Pressable>
                 </View>
               );
@@ -391,41 +394,41 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
           </View>
         )}
 
-        <Text style={styles.privacyFootnote}>
+        <Text style={[styles.privacyFootnote, { color: palette.inkSoft }]}>
           Zero Shortcuts · zero screenshots · Apple opaque tokens stay on-device and never leave your iPhone.
         </Text>
       </View>
 
       {/* 3. Scheduled Focus & App Controls */}
-      <View style={styles.card}>
+      <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.line }]}>
         <View style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>STEP 2 · SCHEDULED CONTROLS</Text>
-            <Text style={styles.cardTitle}>Recurring Focus & wind-down rules</Text>
+            <Text style={[styles.kicker, { color: palette.moss }]}>STEP 2 · SCHEDULED CONTROLS</Text>
+            <Text style={[styles.cardTitle, { color: palette.ink }]}>Recurring Focus & wind-down rules</Text>
           </View>
           <Pressable
             accessibilityRole="button"
             onPress={() => setShowNewSchedule(!showNewSchedule)}
-            style={styles.secondaryButton}
+            style={[styles.secondaryButton, { borderColor: palette.line, backgroundColor: palette.canvas }]}
           >
-            <Text style={styles.secondaryButtonText}>{showNewSchedule ? 'Cancel' : '+ New schedule'}</Text>
+            <Text style={[styles.secondaryButtonText, { color: palette.ink }]}>{showNewSchedule ? 'Cancel' : '+ New schedule'}</Text>
           </Pressable>
         </View>
-        <Text style={styles.cardSubtitle}>
+        <Text style={[styles.cardSubtitle, { color: palette.inkSoft }]}>
           Optional shields and gentle nudges powered by Apple’s ManagedSettings. Every active schedule uses 1 of your 12 remaining iOS slots.
         </Text>
 
         {showNewSchedule && (
-          <View style={styles.composerBox}>
-            <Text style={styles.composerLabel}>Schedule name</Text>
+          <View style={[styles.composerBox, { backgroundColor: palette.surfaceElevated, borderColor: palette.line }]}>
+            <Text style={[styles.composerLabel, { color: palette.ink }]}>Schedule name</Text>
             <TextInput
               value={newName}
               onChangeText={setNewName}
               placeholder="e.g. Morning writing, Gym focus, Sleep shield"
-              placeholderTextColor={colours.inkSoft}
-              style={styles.textInput}
+              placeholderTextColor={palette.inkSoft}
+              style={[styles.textInput, { borderColor: palette.line, backgroundColor: palette.canvas, color: palette.ink }]}
             />
-            <Text style={styles.composerLabel}>Time window</Text>
+            <Text style={[styles.composerLabel, { color: palette.ink }]}>Time window</Text>
             <View style={styles.chipGrid}>
               {TIME_PRESETS.map((preset, idx) => (
                 <Pressable
@@ -433,13 +436,13 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                   accessibilityRole="button"
                   accessibilityState={{ selected: newTimeIdx === idx }}
                   onPress={() => setNewTimeIdx(idx)}
-                  style={[styles.starterChip, newTimeIdx === idx && styles.starterChipSelected]}
+                  style={[styles.starterChip, { backgroundColor: newTimeIdx === idx ? palette.ink : palette.surfaceMuted, borderColor: newTimeIdx === idx ? palette.ink : palette.line }]}
                 >
-                  <Text style={[styles.starterChipText, newTimeIdx === idx && styles.starterChipTextSelected]}>{preset.label}</Text>
+                  <Text style={[styles.starterChipText, { color: newTimeIdx === idx ? palette.canvas : palette.ink }]}>{preset.label}</Text>
                 </Pressable>
               ))}
             </View>
-            <Text style={styles.composerLabel}>Days & enforcement</Text>
+            <Text style={[styles.composerLabel, { color: palette.ink }]}>Days & enforcement</Text>
             <View style={styles.chipGrid}>
               {DAY_PRESETS.map((preset) => {
                 const selected = preset.days.join(',') === newDays.join(',');
@@ -449,39 +452,39 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
                     onPress={() => setNewDays(preset.days)}
-                    style={[styles.starterChip, selected && styles.starterChipSelected]}
+                    style={[styles.starterChip, { backgroundColor: selected ? palette.ink : palette.surfaceMuted, borderColor: selected ? palette.ink : palette.line }]}
                   >
-                    <Text style={[styles.starterChipText, selected && styles.starterChipTextSelected]}>{preset.label}</Text>
+                    <Text style={[styles.starterChipText, { color: selected ? palette.canvas : palette.ink }]}>{preset.label}</Text>
                   </Pressable>
                 );
               })}
-              {(['shield_block', 'gentle_nudge'] as const).map((mode) => (
+              {(['shield_block', 'gentle_nudge'] as const).map((m) => (
                 <Pressable
-                  key={mode}
+                  key={m}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: newMode === mode }}
-                  onPress={() => setNewMode(mode)}
-                  style={[styles.starterChip, newMode === mode && styles.starterChipSelected]}
+                  accessibilityState={{ selected: newMode === m }}
+                  onPress={() => setNewMode(m)}
+                  style={[styles.starterChip, { backgroundColor: newMode === m ? palette.ink : palette.surfaceMuted, borderColor: newMode === m ? palette.ink : palette.line }]}
                 >
-                  <Text style={[styles.starterChipText, newMode === mode && styles.starterChipTextSelected]}>
-                    {mode === 'shield_block' ? 'Shield apps' : 'Gentle nudge'}
+                  <Text style={[styles.starterChipText, { color: newMode === m ? palette.canvas : palette.ink }]}>
+                    {m === 'shield_block' ? 'Shield apps' : 'Gentle nudge'}
                   </Text>
                 </Pressable>
               ))}
             </View>
-            <Pressable accessibilityRole="button" onPress={handleCreateSchedule} style={[styles.addButton, { alignSelf: 'flex-start', marginTop: 10 }]}>
-              <Text style={styles.addButtonText}>Save schedule</Text>
+            <Pressable accessibilityRole="button" onPress={handleCreateSchedule} style={[styles.addButton, { backgroundColor: palette.ink, alignSelf: 'flex-start', marginTop: 10 }]}>
+              <Text style={[styles.addButtonText, { color: palette.canvas }]}>Save schedule</Text>
             </Pressable>
           </View>
         )}
 
         <View style={styles.scheduleList}>
           {config.schedules.map((schedule) => (
-            <View key={schedule.id} style={[styles.scheduleCard, schedule.enabled && styles.scheduleCardEnabled]}>
+            <View key={schedule.id} style={[styles.scheduleCard, { borderColor: schedule.enabled ? palette.moss : palette.line, backgroundColor: schedule.enabled ? palette.mossSoft : palette.canvas }]}>
               <View style={styles.scheduleTop}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.scheduleName}>{schedule.name}</Text>
-                  <Text style={styles.scheduleMeta}>
+                  <Text style={[styles.scheduleName, { color: palette.ink }]}>{schedule.name}</Text>
+                  <Text style={[styles.scheduleMeta, { color: palette.inkSoft }]}>
                     {formatScheduleDays(schedule.days)} · {formatMinuteOfDay(schedule.startMinute)}–{formatMinuteOfDay(schedule.endMinute)} · {schedule.mode === 'shield_block' ? 'Shield apps' : 'Gentle nudge'}
                   </Text>
                 </View>
@@ -489,9 +492,9 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                   accessibilityRole="switch"
                   accessibilityState={{ checked: schedule.enabled }}
                   onPress={() => handleUpdateSchedule({ ...schedule, enabled: !schedule.enabled })}
-                  style={[styles.togglePill, schedule.enabled && styles.togglePillOn]}
+                  style={[styles.togglePill, { backgroundColor: schedule.enabled ? palette.moss : palette.surfaceMuted, borderColor: schedule.enabled ? palette.moss : palette.line }]}
                 >
-                  <Text style={[styles.togglePillText, schedule.enabled && styles.togglePillTextOn]}>
+                  <Text style={[styles.togglePillText, { color: schedule.enabled ? palette.canvas : palette.inkSoft }]}>
                     {schedule.enabled ? 'ACTIVE' : 'PAUSED'}
                   </Text>
                 </Pressable>
@@ -503,7 +506,7 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                   onPress={() => handleUpdateSchedule({ ...schedule, mode: schedule.mode === 'shield_block' ? 'gentle_nudge' : 'shield_block' })}
                   style={styles.inlineAction}
                 >
-                  <Text style={styles.inlineActionText}>
+                  <Text style={[styles.inlineActionText, { color: palette.moss }]}>
                     Switch to {schedule.mode === 'shield_block' ? 'gentle nudge' : 'app shield'}
                   </Text>
                 </Pressable>
@@ -513,14 +516,14 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                     onPress={() => void commit(deleteFocusSchedule(config, schedule.id))}
                     style={styles.inlineAction}
                   >
-                    <Text style={[styles.inlineActionText, { color: colours.coral }]}>Delete</Text>
+                    <Text style={[styles.inlineActionText, { color: palette.coral }]}>Delete</Text>
                   </Pressable>
                 )}
               </View>
 
               {config.linkedSlots.length > 0 && (
-                <View style={styles.targetRow}>
-                  <Text style={styles.targetLabel}>Apps in this rule:</Text>
+                <View style={[styles.targetRow, { borderTopColor: palette.line }]}>
+                  <Text style={[styles.targetLabel, { color: palette.inkSoft }]}>Apps in this rule:</Text>
                   <View style={styles.chipGrid}>
                     {config.linkedSlots.map((slot) => {
                       const included = schedule.targetSlotIds.includes(slot.id);
@@ -530,9 +533,9 @@ export function IosFocusAndLinkingPanel({ config, onSaveConfig }: Props) {
                           accessibilityRole="button"
                           accessibilityState={{ selected: included }}
                           onPress={() => handleToggleScheduleApp(schedule, slot.id)}
-                          style={[styles.miniChip, included && styles.miniChipSelected]}
+                          style={[styles.miniChip, { backgroundColor: included ? palette.moss : palette.surface, borderColor: included ? palette.moss : palette.line }]}
                         >
-                          <Text style={[styles.miniChipText, included && styles.miniChipTextSelected]}>
+                          <Text style={[styles.miniChipText, { color: included ? palette.canvas : palette.inkSoft }]}>
                             {included ? `✓ ${slot.label}` : slot.label}
                           </Text>
                         </Pressable>

@@ -1,23 +1,35 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import type { DenominatorKind } from '../analytics/denominatorLensEngine';
 import type { DiscoveryFeedbackEntry } from '../data/contracts';
 import type { BottomUpDiscovery, BottomUpDiscoveryResult, DiscoveryMaturity, PullLearningPrompt } from '../ontology/bottomUpDiscoveryEngine';
-import { colours, radius } from '../theme';
-
-const maturityBadge: Record<DiscoveryMaturity, { label: string; bg: string; color: string }> = {
-  early_signal: { label: 'EARLY SIGNAL · WATCHING', bg: colours.amberSoft, color: '#8A641E' },
-  emerging: { label: 'EMERGING PATTERN', bg: colours.mossSoft, color: colours.moss },
-  established: { label: 'ESTABLISHED HABIT', bg: colours.ink, color: colours.white },
-};
+import { radius, ThemePalette, useTheme } from '../theme';
 
 interface BottomUpDiscoveryPanelProps {
   result: BottomUpDiscoveryResult;
   feedback?: Record<string, DiscoveryFeedbackEntry>;
   onSetPlaceLabel?: (placeId: string, label: string | null) => Promise<void> | void;
   onSetDiscoveryFeedback?: (discoveryId: string, answer: 'fits' | 'does_not_fit' | null) => Promise<void> | void;
+  onInspectLens?: (lens: DenominatorKind) => void;
 }
 
-export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel, onSetDiscoveryFeedback }: BottomUpDiscoveryPanelProps) {
+function lensForDiscovery(item: BottomUpDiscovery): DenominatorKind {
+  const lower = item.title.toLowerCase();
+  if (lower.includes('sleep') || lower.includes('bedtime')) return 'sleep';
+  if (item.primitive === 'place_signature' || item.primitive === 'place_behavior') return 'location';
+  if (item.primitive === 'app_physiology' || item.domains.includes('health')) return 'body';
+  return 'digital';
+}
+
+export function BottomUpDiscoveryPanel({
+  result,
+  feedback = {},
+  onSetPlaceLabel,
+  onSetDiscoveryFeedback,
+  onInspectLens,
+}: BottomUpDiscoveryPanelProps) {
+  const { palette } = useTheme();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [answered, setAnswered] = useState<Record<string, string>>({});
@@ -52,12 +64,14 @@ export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel,
   };
 
   return (
-    <View style={styles.root}>
+    <View style={{ marginTop: 12, gap: 12 }}>
       {result.discoveries.length > 0 && (
-        <View>
-          <View style={styles.header}>
-            <Text style={styles.sectionTitle}>Cross-domain discoveries</Text>
-            <Text style={styles.sectionMeta}>{result.observedDomains.join(' · ')}</Text>
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: palette.ink }}>Cross-domain discoveries</Text>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: palette.moss, textTransform: 'uppercase', letterSpacing: 0.8 }}>
+              {result.observedDomains.join(' · ')}
+            </Text>
           </View>
           {result.discoveries.map((item) => {
             const selectedAnswer = item.id in localFeedback ? localFeedback[item.id] : (feedback[item.id]?.answer ?? null);
@@ -65,11 +79,13 @@ export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel,
               <DiscoveryCard
                 key={item.id}
                 item={item}
+                palette={palette}
                 expanded={expandedId === item.id}
                 selectedAnswer={selectedAnswer}
                 busy={busyId === item.id}
                 onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
                 onFeedback={(answer) => void handleDiscoveryFeedback(item.id, selectedAnswer === answer ? null : answer)}
+                onInspectLens={onInspectLens ? () => onInspectLens(lensForDiscovery(item)) : undefined}
               />
             );
           })}
@@ -77,28 +93,32 @@ export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel,
       )}
 
       {result.learningPrompts.length > 0 && (
-        <View style={styles.pullBox}>
+        <View style={{ backgroundColor: palette.mossSoft, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 15 }}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: promptsOpen }}
             onPress={() => setPromptsOpen(!promptsOpen)}
-            style={styles.pullToggle}
+            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: 12 }}
           >
             <View style={{ flex: 1 }}>
-              <Text style={styles.pullKicker}>OPTIONAL · PULL-ONLY</Text>
-              <Text style={styles.pullTitle}>Help ATIRA learn faster ({result.learningPrompts.length})</Text>
+              <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 1, color: palette.moss }}>OPTIONAL · PULL-ONLY</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: palette.ink, marginTop: 2 }}>
+                Help ATIRA learn faster ({result.learningPrompts.length})
+              </Text>
             </View>
-            <Text style={styles.pullAction}>{promptsOpen ? 'Close' : 'Explore'}</Text>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: palette.moss }}>{promptsOpen ? 'Close' : 'Explore'}</Text>
           </Pressable>
           {promptsOpen && (
-            <View style={styles.pullList}>
-              <Text style={styles.pullNote}>Completely optional — ATIRA keeps learning hands-off if you skip these.</Text>
+            <View style={{ marginTop: 12, gap: 10 }}>
+              <Text style={{ fontSize: 12, color: palette.inkSoft }}>
+                Completely optional — ATIRA keeps learning hands-off if you skip these.
+              </Text>
               {result.learningPrompts.map((prompt) => (
-                <View key={prompt.id} style={styles.promptCard}>
-                  <Text style={styles.promptQuestion}>{prompt.question}</Text>
-                  <Text style={styles.promptContext}>{prompt.context}</Text>
+                <View key={prompt.id} style={{ backgroundColor: palette.surface, borderRadius: radius.medium, borderWidth: 1, borderColor: palette.line, padding: 14 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: palette.ink }}>{prompt.question}</Text>
+                  <Text style={{ fontSize: 12, color: palette.inkSoft, marginTop: 4 }}>{prompt.context}</Text>
                   {prompt.suggestedLabels && (
-                    <View style={styles.chipRow}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
                       {prompt.suggestedLabels.map((label) => {
                         const selected = answered[prompt.id] === label;
                         return (
@@ -108,15 +128,22 @@ export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel,
                             accessibilityState={{ selected }}
                             disabled={busyId === prompt.id}
                             onPress={() => void handlePromptChip(prompt, label)}
-                            style={[styles.chip, selected && styles.chipSelected]}
+                            style={{
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              borderRadius: radius.pill,
+                              borderWidth: 1,
+                              borderColor: selected ? palette.ink : palette.line,
+                              backgroundColor: selected ? palette.ink : palette.surfaceMuted,
+                            }}
                           >
-                            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: selected ? palette.canvas : palette.ink }}>{label}</Text>
                           </Pressable>
                         );
                       })}
                     </View>
                   )}
-                  {answered[prompt.id] && <Text style={styles.savedNote}>Noted: {answered[prompt.id]}</Text>}
+                  {answered[prompt.id] && <Text style={{ fontSize: 11, fontWeight: '700', color: palette.moss, marginTop: 8 }}>Noted: {answered[prompt.id]}</Text>}
                 </View>
               ))}
             </View>
@@ -129,50 +156,88 @@ export function BottomUpDiscoveryPanel({ result, feedback = {}, onSetPlaceLabel,
 
 function DiscoveryCard({
   item,
+  palette,
   expanded,
   selectedAnswer,
   busy,
   onToggle,
   onFeedback,
+  onInspectLens,
 }: {
   item: BottomUpDiscovery;
+  palette: ThemePalette;
   expanded: boolean;
   selectedAnswer: 'fits' | 'does_not_fit' | null;
   busy: boolean;
   onToggle: () => void;
   onFeedback: (answer: 'fits' | 'does_not_fit') => void;
+  onInspectLens?: () => void;
 }) {
-  const badge = maturityBadge[item.maturity];
-  const maxVal = item.comparison ? Math.max(...item.comparison.values, 1) : 1;
+  const badgeMeta: Record<DiscoveryMaturity, { label: string; bg: string; color: string }> = {
+    early_signal: { label: 'EARLY SIGNAL · WATCHING', bg: palette.amberSoft, color: palette.amber },
+    emerging: { label: 'EMERGING PATTERN', bg: palette.mossSoft, color: palette.moss },
+    established: { label: 'ESTABLISHED HABIT', bg: palette.ink, color: palette.canvas },
+  };
+  const badge = badgeMeta[item.maturity];
+  const maxVal = item.comparison ? Math.max(...item.comparison.values.map(Math.abs), 1) : 1;
+
   return (
-    <View style={styles.card}>
-      <View style={styles.topRow}>
-        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-          <Text style={[styles.badgeText, { color: badge.color }]}>{badge.label}</Text>
+    <View style={{ backgroundColor: palette.surface, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ backgroundColor: badge.bg, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill }}>
+          <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.7, color: badge.color }}>{badge.label}</Text>
         </View>
-        <Text style={styles.domains}>{item.domains.map((d) => d.toUpperCase()).join(' × ')}</Text>
+        <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.9, color: palette.inkSoft }}>
+          {item.domains.map((d) => d.toUpperCase()).join(' × ')}
+          {item.correlation !== undefined ? `  ·  ρ ${item.correlation >= 0 ? '+' : ''}${item.correlation.toFixed(2)}` : ''}
+        </Text>
       </View>
-      <Text style={styles.title}>{item.title}</Text>
-      <Text style={styles.summary}>{item.summary}</Text>
-      <Text style={styles.coaching}>{item.coachingNote}</Text>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 18, lineHeight: 24, fontWeight: '700', color: palette.ink }}>{item.title}</Text>
+          <Text style={{ fontSize: 13, lineHeight: 20, color: palette.inkSoft, marginTop: 5 }}>{item.summary}</Text>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: palette.moss, fontWeight: '600', marginTop: 5 }}>{item.coachingNote}</Text>
+        </View>
+        <DiscoveryGlyph item={item} palette={palette} />
+      </View>
+
       {item.comparison && (
-        <View style={styles.comparison}>
+        <View style={{ gap: 8, marginTop: 14 }}>
           {item.comparison.labels.map((label, idx) => (
-            <View key={label} style={styles.compRow}>
-              <Text style={styles.compLabel}>{label}</Text>
-              <View style={styles.compTrack}>
-                <View style={[styles.compFill, { width: `${Math.max(4, Math.round((item.comparison!.values[idx] / maxVal) * 100))}%`, backgroundColor: idx === 0 ? colours.coral : colours.moss }]} />
+            <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Text style={{ width: 130, fontSize: 11, color: palette.inkSoft }}>{label}</Text>
+              <View style={{ flex: 1, height: 8, borderRadius: 6, backgroundColor: palette.surfaceMuted, overflow: 'hidden' }}>
+                <View
+                  style={{
+                    height: 8,
+                    borderRadius: 6,
+                    width: `${Math.max(5, Math.round((Math.abs(item.comparison!.values[idx]) / maxVal) * 100))}%`,
+                    backgroundColor: idx === 0 ? palette.coral : palette.moss,
+                  }}
+                />
               </View>
-              <Text style={styles.compVal}>{item.comparison!.values[idx]}{item.comparison!.unit}</Text>
+              <Text style={{ minWidth: 64, textAlign: 'right', fontSize: 11, fontWeight: '700', color: palette.ink }}>
+                {item.comparison!.values[idx]}{item.comparison!.unit}
+              </Text>
             </View>
           ))}
         </View>
       )}
-      <View style={styles.actionRow}>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggle} style={styles.whyButton}>
-          <Text style={styles.whyText}>{expanded ? 'Hide evidence' : 'Why this?'}</Text>
-        </Pressable>
-        <View style={styles.feedbackButtons}>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.line }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggle} style={{ minHeight: 34, justifyContent: 'center' }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: palette.moss }}>{expanded ? 'Hide evidence' : 'Why this?'}</Text>
+          </Pressable>
+          {onInspectLens && (
+            <Pressable accessibilityRole="button" onPress={onInspectLens} style={{ minHeight: 34, justifyContent: 'center' }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: palette.indigo }}>Inspect in Lens →</Text>
+            </Pressable>
+          )}
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 8 }}>
           {(['fits', 'does_not_fit'] as const).map((answer) => {
             const selected = selectedAnswer === answer;
             return (
@@ -182,9 +247,18 @@ function DiscoveryCard({
                 accessibilityState={{ selected }}
                 disabled={busy}
                 onPress={() => onFeedback(answer)}
-                style={[styles.feedbackButton, selected && styles.feedbackButtonSelected]}
+                style={{
+                  minHeight: 34,
+                  paddingHorizontal: 12,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: selected ? palette.moss : palette.line,
+                  backgroundColor: selected ? palette.mossSoft : 'transparent',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
-                <Text style={[styles.feedbackButtonText, selected && styles.feedbackButtonTextSelected]}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: selected ? palette.moss : palette.inkSoft }}>
                   {answer === 'fits' ? 'Spot on' : 'Off base'}
                 </Text>
               </Pressable>
@@ -192,64 +266,67 @@ function DiscoveryCard({
           })}
         </View>
       </View>
+
       {expanded && (
-        <View style={styles.evidenceBox}>
-          <Text style={styles.evidenceHeading}>Supporting evidence</Text>
-          {item.evidence.map((line) => <Text key={line} style={styles.evidenceLine}>• {line}</Text>)}
-          <Text style={[styles.evidenceHeading, { marginTop: 10 }]}>Other possibilities to watch</Text>
-          {item.alternatives.map((line) => <Text key={line} style={styles.evidenceLine}>• {line}</Text>)}
-          <Text style={styles.evidenceCount}>{item.observationIds.length} observations · bottom-up discovery</Text>
+        <View style={{ backgroundColor: palette.surfaceElevated, borderRadius: radius.medium, borderWidth: 1, borderColor: palette.line, padding: 12, marginTop: 10 }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: palette.ink }}>Supporting evidence</Text>
+          {item.evidence.map((line) => <Text key={line} style={{ fontSize: 11, lineHeight: 17, color: palette.inkSoft, marginTop: 4 }}>• {line}</Text>)}
+          <Text style={{ fontSize: 11, fontWeight: '700', color: palette.ink, marginTop: 10 }}>Other possibilities to watch</Text>
+          {item.alternatives.map((line) => <Text key={line} style={{ fontSize: 11, lineHeight: 17, color: palette.inkSoft, marginTop: 4 }}>• {line}</Text>)}
+          <Text style={{ fontSize: 10, fontWeight: '700', color: palette.moss, marginTop: 8 }}>{item.observationIds.length} observations · bottom-up discovery</Text>
         </View>
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { marginTop: 18 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 10 },
-  sectionTitle: { fontSize: 17, fontWeight: '700', color: colours.ink },
-  sectionMeta: { fontSize: 10, fontWeight: '700', color: colours.moss, textTransform: 'uppercase' },
-  card: { backgroundColor: colours.surface, borderRadius: radius.large, borderWidth: 1, borderColor: colours.line, padding: 18, marginBottom: 10 },
-  topRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill },
-  badgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.7 },
-  domains: { fontSize: 9, fontWeight: '700', letterSpacing: 0.9, color: colours.inkSoft },
-  title: { fontSize: 17, lineHeight: 23, fontWeight: '700', color: colours.ink, marginTop: 10 },
-  summary: { fontSize: 13, lineHeight: 20, color: colours.inkSoft, marginTop: 6 },
-  coaching: { fontSize: 12, lineHeight: 18, color: colours.moss, fontWeight: '600', marginTop: 6 },
-  comparison: { gap: 8, marginTop: 14 },
-  compRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  compLabel: { width: 130, fontSize: 11, color: colours.inkSoft },
-  compTrack: { flex: 1, height: 8, borderRadius: 6, backgroundColor: colours.surfaceMuted, overflow: 'hidden' },
-  compFill: { height: 8, borderRadius: 6 },
-  compVal: { minWidth: 64, textAlign: 'right', fontSize: 11, fontWeight: '700', color: colours.ink },
-  actionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colours.line },
-  whyButton: { minHeight: 38, justifyContent: 'center' },
-  whyText: { fontSize: 11, fontWeight: '700', color: colours.moss },
-  feedbackButtons: { flexDirection: 'row', gap: 8 },
-  feedbackButton: { minHeight: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colours.line, alignItems: 'center', justifyContent: 'center' },
-  feedbackButtonSelected: { backgroundColor: '#E2EEE5', borderColor: colours.moss },
-  feedbackButtonText: { fontSize: 11, fontWeight: '700', color: colours.moss },
-  feedbackButtonTextSelected: { color: colours.ink },
-  evidenceBox: { backgroundColor: colours.surfaceMuted, borderRadius: radius.medium, padding: 12, marginTop: 6 },
-  evidenceHeading: { fontSize: 11, fontWeight: '700', color: colours.ink },
-  evidenceLine: { fontSize: 11, lineHeight: 17, color: colours.inkSoft, marginTop: 4 },
-  evidenceCount: { fontSize: 9, fontWeight: '700', color: colours.moss, marginTop: 8 },
-  pullBox: { marginTop: 10, backgroundColor: colours.mossSoft, borderRadius: radius.large, borderWidth: 1, borderColor: colours.line, padding: 14 },
-  pullToggle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 12 },
-  pullKicker: { fontSize: 9, fontWeight: '800', letterSpacing: 0.9, color: colours.moss },
-  pullTitle: { fontSize: 14, fontWeight: '700', color: colours.ink, marginTop: 2 },
-  pullAction: { fontSize: 12, fontWeight: '700', color: colours.moss },
-  pullList: { marginTop: 10, gap: 10 },
-  pullNote: { fontSize: 11, color: colours.inkSoft },
-  promptCard: { backgroundColor: colours.surface, borderRadius: radius.medium, borderWidth: 1, borderColor: colours.line, padding: 14 },
-  promptQuestion: { fontSize: 13, fontWeight: '700', color: colours.ink },
-  promptContext: { fontSize: 11, lineHeight: 17, color: colours.inkSoft, marginTop: 4 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: colours.line, backgroundColor: colours.surfaceMuted },
-  chipSelected: { backgroundColor: colours.ink, borderColor: colours.ink },
-  chipText: { fontSize: 11, fontWeight: '600', color: colours.ink },
-  chipTextSelected: { color: colours.white },
-  savedNote: { fontSize: 11, fontWeight: '700', color: colours.moss, marginTop: 8 },
-});
+/** Bespoke mini SVG visual matched to the discovery's mathematical signature. */
+function DiscoveryGlyph({ item, palette }: { item: BottomUpDiscovery; palette: ThemePalette }) {
+  const size = 64;
+  if (item.primitive === 'place_signature') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 64 64">
+        <Defs>
+          <RadialGradient id="dgCoral" cx="50%" cy="50%" r="50%">
+            <Stop offset="0%" stopColor={palette.coralGlow} stopOpacity="0.65" />
+            <Stop offset="100%" stopColor={palette.coralGlow} stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="2" y="2" width="60" height="60" rx="16" fill={palette.mapBgStart} />
+        <Circle cx="32" cy="32" r="22" fill="url(#dgCoral)" />
+        <Circle cx="32" cy="32" r="6" fill={palette.coralGlow} />
+      </Svg>
+    );
+  }
+  if (item.primitive === 'app_physiology') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 64 64">
+        <Rect x="2" y="2" width="60" height="60" rx="16" fill={palette.surfaceElevated} />
+        <Path d="M 10 42 L 20 42 L 26 22 L 34 46 L 40 28 L 46 38 L 54 38" stroke={palette.coralGlow} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </Svg>
+    );
+  }
+  // Universal correlation trend curve
+  const positive = (item.correlation ?? 1) >= 0;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Defs>
+        <LinearGradient id="dgTrend" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0%" stopColor={palette.indigoGlow} />
+          <Stop offset="100%" stopColor={palette.mossGlow} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="2" y="2" width="60" height="60" rx="16" fill={palette.sleepBgStart} />
+      <Path
+        d={positive ? 'M 12 46 Q 28 38, 52 16' : 'M 12 18 Q 28 30, 52 46'}
+        stroke="url(#dgTrend)"
+        strokeWidth="3"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <Circle cx="16" cy={positive ? 44 : 20} r="3" fill={palette.indigoGlow} />
+      <Circle cx="32" cy="32" r="3" fill={palette.blue} />
+      <Circle cx="49" cy={positive ? 18 : 44} r="3.5" fill={palette.mossGlow} />
+    </Svg>
+  );
+}

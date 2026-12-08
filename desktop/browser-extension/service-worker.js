@@ -16,7 +16,7 @@ chrome.runtime.onStartup.addListener(() => {
 });
 chrome.tabs.onActivated.addListener(queueRefresh);
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (tab.active && (changeInfo.url || changeInfo.status === 'complete')) queueRefresh();
+  if (tab.active && (changeInfo.url || changeInfo.status === 'complete' || typeof changeInfo.audible === 'boolean')) queueRefresh();
 });
 chrome.windows.onFocusChanged.addListener(queueRefresh);
 chrome.idle.onStateChanged.addListener(queueRefresh);
@@ -63,11 +63,13 @@ async function refresh(checkpoint) {
 }
 
 async function activeContext() {
-  if (await chrome.idle.queryState(300) !== 'active') return null;
+  const idleState = await chrome.idle.queryState(300);
+  if (idleState === 'locked') return null;
   const focused = await chrome.windows.getLastFocused({ populate: false });
   if (!focused?.focused || focused.incognito) return null;
   const [tab] = await chrome.tabs.query({ active: true, windowId: focused.id });
   if (!tab || tab.incognito || !tab.url) return null;
+  if (idleState !== 'active' && !tab.audible) return null;
   try {
     const url = new URL(tab.url);
     if (!['http:', 'https:'].includes(url.protocol)) return null;

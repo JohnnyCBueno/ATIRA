@@ -15,6 +15,21 @@ vi.mock('react-native', async () => {
   return { View: component('div'), Text: component('span'), Pressable: component('button'), StyleSheet: { create: (s: unknown) => s }, Platform: { OS: 'web', select: (s: any) => s.web ?? s.default } };
 });
 
+vi.mock('react-native-svg', async () => {
+  const { createElement } = await import('react');
+  const component = (tag: string) => ({ children, ...props }: any) => createElement(tag, props, children);
+  return {
+    default: component('svg'),
+    Circle: component('circle'),
+    Defs: component('defs'),
+    LinearGradient: component('linearGradient'),
+    Path: component('path'),
+    RadialGradient: component('radialGradient'),
+    Rect: component('rect'),
+    Stop: component('stop'),
+  };
+});
+
 describe('BottomUpDiscoveryPanel', () => {
   it('renders nothing when there are no cross-domain discoveries or prompts', () => {
     const empty: BottomUpDiscoveryResult = { discoveries: [], learningPrompts: [], observedDomains: ['digital'], featureCount: 0, evaluatedPairCount: 0 };

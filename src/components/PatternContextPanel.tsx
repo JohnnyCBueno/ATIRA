@@ -4,7 +4,7 @@ import type { DeviceRecord } from '../data/contracts';
 import type { ActivityPurpose, DigitalActivityRule, DigitalAudit } from '../domain/types';
 import type { BrowserIntegrationStatus } from '../collectors/desktopCollectorClient';
 import { buildPatternReadout, clarificationRule, ReadoutFinding } from '../analytics/patternReadout';
-import { colours, radius } from '../theme';
+import { colours, radius, useTheme } from '../theme';
 
 type Readout = ReturnType<typeof buildPatternReadout>;
 export function DeviceObservationScope({ devices, selected, onSelect, latestCapture }: { devices: DeviceRecord[]; selected: string | null; onSelect: (id: string | null) => void; latestCapture?: string | null }) {
@@ -42,6 +42,7 @@ export function PatternReadoutPanel({ readout }: { readout: Readout }) {
 }
 
 export function BrowserMeaningPanel({ readout, audit, rules, integration, onSave }: { readout: Readout; audit: DigitalAudit; rules: DigitalActivityRule[]; integration?: BrowserIntegrationStatus; onSave?: (rule: Omit<DigitalActivityRule, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> }) {
+  const { palette } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const [recordedTotalsOpen, setRecordedTotalsOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -56,36 +57,38 @@ export function BrowserMeaningPanel({ readout, audit, rules, integration, onSave
     catch { setMessage('Could not save that context. Nothing needs to be answered; you can try again later.'); }
     finally { setBusy(null); }
   };
-  return <View style={styles.browser}>
-    <Text style={styles.kicker}>BROWSING BREAKDOWN</Text>
-    <Text style={styles.title}>Where your browser time goes.</Text>
-    <Text style={styles.detail}>{sites.length ? `${sites.length} sites tracked in this window` : 'No active sites captured yet'}{integration?.available ? ` · ${integration.paired ? `${integration.connectedBrowserCount} browser(s) paired` : 'extension not paired'}` : ''}</Text>
+  return <View style={[styles.browser, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+    <Text style={[styles.kicker, { color: palette.moss }]}>BROWSING BREAKDOWN</Text>
+    <Text style={[styles.title, { color: palette.ink }]}>Where your browser time goes.</Text>
+    <Text style={[styles.detail, { color: palette.inkSoft }]}>{sites.length ? `${sites.length} sites tracked in this window` : 'No active sites captured yet'}{integration?.available ? ` · ${integration.paired ? `${integration.connectedBrowserCount} browser(s) paired` : 'extension not paired'}` : ''}</Text>
     {readout.browsing.map((f) => <Finding key={f.id} finding={f} compact />)}
-    {readout.warnings.length > 0 && <><Text style={styles.detail}>Insights exclude flagged days; raw site totals include them.</Text><Choice label={recordedTotalsOpen ? 'Hide raw website totals' : 'Inspect raw website totals · includes flagged days'} selected={recordedTotalsOpen} onPress={() => setRecordedTotalsOpen(!recordedTotalsOpen)} /></>}
-    {!readout.browsing.length && <Text style={styles.body}>{readout.warnings.length ? 'Browser insights are paused on days that need a recording check.' : 'Not enough browser time here yet.'}</Text>}
-    {(readout.warnings.length === 0 || recordedTotalsOpen) && sites.slice(0, 5).map((a) => <View key={`${a.deviceId}:${a.applicationId}`} style={styles.site}>
-      <Text style={styles.siteName}>{a.applicationName}</Text><Text style={styles.detail}>{a.deviceLabel} · {Math.round(a.durationSeconds / 60)} min · {a.purpose === 'unknown' ? 'purpose unset' : a.purpose}</Text>
+    {readout.warnings.length > 0 && <><Text style={[styles.detail, { color: palette.inkSoft }]}>Insights exclude flagged days; raw site totals include them.</Text><Choice label={recordedTotalsOpen ? 'Hide raw website totals' : 'Inspect raw website totals · includes flagged days'} selected={recordedTotalsOpen} onPress={() => setRecordedTotalsOpen(!recordedTotalsOpen)} /></>}
+    {!readout.browsing.length && <Text style={[styles.body, { color: palette.inkSoft }]}>{readout.warnings.length ? 'Browser insights are paused on days that need a recording check.' : 'Not enough browser time here yet.'}</Text>}
+    {(readout.warnings.length === 0 || recordedTotalsOpen) && sites.slice(0, 5).map((a) => <View key={`${a.deviceId}:${a.applicationId}`} style={[styles.site, { borderTopColor: palette.line }]}>
+      <Text style={[styles.siteName, { color: palette.ink }]}>{a.applicationName}</Text><Text style={[styles.detail, { color: palette.inkSoft }]}>{a.deviceLabel} · {Math.round(a.durationSeconds / 60)} min · {a.purpose === 'unknown' ? 'purpose unset' : a.purpose}</Text>
     </View>)}
     {onSave && <Choice label={expanded ? 'Close site tagging' : `Tag a site’s purpose · optional${opportunities.length ? ` (${opportunities.length})` : ''}`} selected={expanded} onPress={() => setExpanded(!expanded)} />}
     {expanded && <>
-      <Text style={styles.detail}>Optional — tell ATIRA how you usually use a recurring site so future insights get sharper.</Text>
-      {opportunities.length === 0 && <Text style={styles.body}>All recurring sites look clear. You can tweak any app or site under You → Devices & context.</Text>}
-      {opportunities.map((o) => <View key={`${o.deviceId}:${o.applicationId}`} style={styles.question}>
-        <Text style={styles.siteName}>What is {o.name} usually for on {o.deviceLabel}?</Text>
-        <Text style={styles.detail}>{Math.round(o.seconds / 60)} min across {o.days} days.</Text>
+      <Text style={[styles.detail, { color: palette.inkSoft }]}>Optional — tell ATIRA how you usually use a recurring site so future insights get sharper.</Text>
+      {opportunities.length === 0 && <Text style={[styles.body, { color: palette.inkSoft }]}>All recurring sites look clear. You can tweak any app or site under You → Devices & context.</Text>}
+      {opportunities.map((o) => <View key={`${o.deviceId}:${o.applicationId}`} style={[styles.question, { borderTopColor: palette.line }]}>
+        <Text style={[styles.siteName, { color: palette.ink }]}>What is {o.name} usually for on {o.deviceLabel}?</Text>
+        <Text style={[styles.detail, { color: palette.inkSoft }]}>{Math.round(o.seconds / 60)} min across {o.days} days.</Text>
         <View style={styles.actions}>{(['work', 'learning', 'personal', 'unknown'] as const).map((purpose) => <Choice key={purpose} label={purpose === 'unknown' ? 'Mixed / varies' : purpose === 'work' ? 'Work' : purpose === 'learning' ? 'Learning' : 'Personal'} accessibilityLabel={`${purpose === 'unknown' ? 'Mixed / varies' : purpose} for ${o.name} on ${o.deviceLabel}`} disabled={busy !== null} onPress={() => void save(o, purpose)} />)}<Choice label="Skip for now" accessibilityLabel={`Skip for now: ${o.name} on ${o.deviceLabel}`} disabled={busy !== null} onPress={() => setDismissed([...dismissed, `${o.deviceId}:${o.applicationId}`])} /></View>
       </View>)}
     </>}
-    {message && <Text accessibilityRole="alert" style={styles.body}>{message}</Text>}
+    {message && <Text accessibilityRole="alert" style={[styles.body, { color: palette.inkSoft }]}>{message}</Text>}
   </View>;
 }
 
 function Finding({ finding: f, compact = false }: { finding: ReadoutFinding; compact?: boolean }) {
+  const { palette } = useTheme();
   const [open, setOpen] = useState(false);
-  return <View style={compact ? styles.compact : styles.finding}><Text style={styles.kicker}>KEY PATTERN</Text><Text style={styles.title}>{f.title}</Text><Text style={styles.body}>{f.body}</Text><Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.link}><Text style={styles.linkText}>{open ? 'Hide evidence' : 'Why this?'}</Text></Pressable>{open && <Text style={styles.detail}>{f.evidence} · {new Set(f.observationIds).size} observations.</Text>}</View>;
+  return <View style={[compact ? styles.compact : styles.finding, compact ? { borderTopColor: palette.line } : { backgroundColor: palette.surface, borderColor: palette.line }]}><Text style={[styles.kicker, { color: palette.moss }]}>KEY PATTERN</Text><Text style={[styles.title, { color: palette.ink }]}>{f.title}</Text><Text style={[styles.body, { color: palette.inkSoft }]}>{f.body}</Text><Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.link}><Text style={[styles.linkText, { color: palette.moss }]}>{open ? 'Hide evidence' : 'Why this?'}</Text></Pressable>{open && <Text style={[styles.detail, { color: palette.inkSoft }]}>{f.evidence} · {new Set(f.observationIds).size} observations.</Text>}</View>;
 }
 function Choice({ label, accessibilityLabel, selected = false, disabled = false, onPress }: { label: string; accessibilityLabel?: string; selected?: boolean; disabled?: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} accessibilityLabel={accessibilityLabel ?? label} disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.selected, disabled && { opacity: .5 }]}><Text style={styles.choiceText}>{label}</Text></Pressable>;
+  const { palette } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} accessibilityLabel={accessibilityLabel ?? label} disabled={disabled} onPress={onPress} style={[styles.choice, { borderColor: selected ? palette.moss : palette.line, backgroundColor: selected ? palette.mossSoft : palette.surfaceElevated }, disabled && { opacity: .5 }]}><Text style={[styles.choiceText, { color: selected ? palette.moss : palette.ink }]}>{label}</Text></Pressable>;
 }
 const styles = StyleSheet.create({
   scope: { marginTop: 14, paddingHorizontal: 14, paddingVertical: 12, borderRadius: radius.medium, backgroundColor: colours.mossSoft, borderColor: colours.line, borderWidth: 1 },
