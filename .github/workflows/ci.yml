@@ -1,0 +1,69 @@
+name: ATIRA CI & Security Checks
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Tests & Compliance Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Vitest unit & UI test suite
+        run: npx vitest run --dir src
+
+      - name: Run desktop, collector, sync & extension security tests
+        run: |
+          node --test \
+            desktop/app/*.test.mjs \
+            desktop/collector/browser-pairing.test.mjs \
+            desktop/collector/collector-security.test.mjs \
+            desktop/collector/device-identity.test.mjs \
+            desktop/collector/encrypted-observation-store.test.mjs \
+            desktop/collector/sessionizer.test.mjs \
+            desktop/browser-extension/*.test.mjs \
+            desktop/connectors/huawei-health/*.test.mjs \
+            scripts/desktop-alpha-validation.test.mjs
+
+      - name: Verify zero copyleft (GPL/AGPL) direct dependencies
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+            const bad = [];
+            for (const name of Object.keys(deps)) {
+              const p = JSON.parse(fs.readFileSync('node_modules/' + name + '/package.json', 'utf8'));
+              const lic = String(p.license?.type || p.license || 'UNKNOWN');
+              if (/\b(A?GPL|LGPL)\b/i.test(lic)) bad.push(name + '@' + p.version + ' (' + lic + ')');
+            }
+            if (bad.length) {
+              console.error('Blocked copyleft dependencies found:', bad.join(', '));
+              process.exit(1);
+            }
+            console.log('Direct dependency licence check passed (' + Object.keys(deps).length + ' packages).');
+          "
+
+      - name: Production dependency vulnerability audit (advisory)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

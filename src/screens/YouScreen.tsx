@@ -11,6 +11,7 @@ import { ActivityPurpose, DigitalActivityCategory, DigitalActivityRule } from '.
 import { createDefaultIosFocusConfig, IosFocusConfig } from '../focus/iosFocusModel';
 import { canonicalizeDigitalDomain, classifyDigitalApplication, classifyDigitalDomain, isBrowserNoiseDomain, normalizeDigitalApplication } from '../reconstruction/digitalActivityClassifier';
 import type { KnownPlaceClusteringResult } from '../reconstruction/knownPlaceEngine';
+import type { AtiraEncryptedBackupEnvelope, AtiraGdprExportEnvelope } from '../data/privacyExport';
 import { colours, createAppStyles, radius, useTheme } from '../theme';
 
 type SectionId = 'sources' | 'focus' | 'context' | 'privacy';
@@ -39,6 +40,10 @@ interface Props {
   onSetDesktopPaused: (paused: boolean) => Promise<void>;
   onSetDesktopAutoLaunch: (enabled: boolean) => Promise<void>;
   onDeleteDesktopHistory: (range: '7d' | '30d' | 'all') => Promise<void>;
+  onExportFullDataJson?: () => Promise<AtiraGdprExportEnvelope>;
+  onCreateEncryptedBackup?: (passphrase: string) => Promise<AtiraEncryptedBackupEnvelope>;
+  onRestoreEncryptedBackup?: (rawArchive: string, passphrase: string) => Promise<AtiraGdprExportEnvelope['summary']>;
+  onEraseAllLocalData?: () => Promise<void>;
   browserIntegration: BrowserIntegrationStatus;
   onRequestBrowserPairingCode: () => Promise<{ code: string; expiresAt: string }>;
   onDisconnectBrowser: () => Promise<void>;
@@ -67,6 +72,10 @@ export function YouScreen({
   onSetDesktopPaused,
   onSetDesktopAutoLaunch,
   onDeleteDesktopHistory,
+  onExportFullDataJson,
+  onCreateEncryptedBackup,
+  onRestoreEncryptedBackup,
+  onEraseAllLocalData,
   browserIntegration,
   onRequestBrowserPairingCode,
   onDisconnectBrowser,
@@ -82,9 +91,76 @@ export function YouScreen({
   const [fallbackFocusConfig, setFallbackFocusConfig] = useState<IosFocusConfig>(() => createDefaultIosFocusConfig());
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<'7d' | '30d' | 'all' | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<'7d' | '30d' | 'all' | 'everything' | null>(null);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [restoreText, setRestoreText] = useState('');
+  const [showRestoreBox, setShowRestoreBox] = useState(false);
+  const [privacyStatus, setPrivacyStatus] = useState<string | null>(null);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [openNotice, setOpenNotice] = useState<'medical' | 'licenses' | null>(null);
   const [browserCode, setBrowserCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [browserBusy, setBrowserBusy] = useState(false);
+
+  const triggerJsonDownload = (filename: string, data: unknown) => {
+    if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return false;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    return true;
+  };
+
+  const handleExportJson = async () => {
+    if (!onExportFullDataJson) return;
+    setPrivacyBusy(true); setPrivacyError(null); setPrivacyStatus(null);
+    try {
+      const env = await onExportFullDataJson();
+      const dateStamp = env.exportedAt.slice(0, 10);
+      triggerJsonDownload(`atira-export-${dateStamp}.json`, env);
+      setPrivacyStatus(`Exported ${env.summary.observationCount} observations across ${env.summary.dayCount} days (JSON).`);
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handleEncryptedBackup = async () => {
+    if (!onCreateEncryptedBackup) return;
+    setPrivacyBusy(true); setPrivacyError(null); setPrivacyStatus(null);
+    try {
+      const archive = await onCreateEncryptedBackup(backupPassphrase);
+      const dateStamp = archive.createdAt.slice(0, 10);
+      triggerJsonDownload(`atira-backup-${dateStamp}.atira-backup`, archive);
+      setBackupPassphrase('');
+      setPrivacyStatus('Downloaded AES-256-GCM encrypted backup. Keep your passphrase safe — ATIRA cannot recover it.');
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : 'Encrypted backup failed.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!onRestoreEncryptedBackup) return;
+    setPrivacyBusy(true); setPrivacyError(null); setPrivacyStatus(null);
+    try {
+      const summary = await onRestoreEncryptedBackup(restoreText.trim(), backupPassphrase);
+      setBackupPassphrase('');
+      setRestoreText('');
+      setShowRestoreBox(false);
+      setPrivacyStatus(`Restored ${summary.observationCount} observations and ${summary.dayCount} days from encrypted backup.`);
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : 'Restore failed.');
+    } finally {
+      setPrivacyBusy(false);
+    }
+  };
 
   const syncDesktop = async () => {
     setDesktopBusy(true);
@@ -296,15 +372,89 @@ export function YouScreen({
             />
           </View>
 
+          {/* Data Portability & Encrypted Offline Backup (GDPR Art. 20) */}
           <View style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-            <View style={styles.groupHeader}><Text style={[styles.groupTitle, { color: palette.inkSoft }]}>History deletion</Text></View>
-            {(['7d', '30d', 'all'] as const).map((range, idx) => (
+            <View style={styles.groupHeader}><Text style={[styles.groupTitle, { color: palette.inkSoft }]}>Your data · export & encrypted backup</Text></View>
+            <View style={{ paddingHorizontal: 18, paddingBottom: 16, paddingTop: 6, gap: 10 }}>
+              <Text style={[styles.sourceSubtitle, { color: palette.inkSoft }]}>
+                Export your entire local timeline as plain JSON (GDPR portability), or create a passphrase-protected AES-256-GCM backup archive you can restore on a new device.
+              </Text>
+              <View style={styles.buttonRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={privacyBusy || !onExportFullDataJson}
+                  onPress={() => void handleExportJson()}
+                  style={[styles.secondaryButton, { backgroundColor: palette.surfaceElevated, borderColor: palette.line }, (privacyBusy || !onExportFullDataJson) && styles.disabled]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: palette.ink }]}>Export JSON</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={privacyBusy}
+                  onPress={() => { setShowRestoreBox(!showRestoreBox); setPrivacyError(null); }}
+                  style={[styles.secondaryButton, { backgroundColor: palette.surfaceElevated, borderColor: palette.line }]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: palette.ink }]}>{showRestoreBox ? 'Close restore' : 'Restore backup'}</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.inlineEdit}>
+                <TextInput
+                  value={backupPassphrase}
+                  onChangeText={setBackupPassphrase}
+                  secureTextEntry
+                  placeholder="Passphrase (8+ chars) for AES-256-GCM backup…"
+                  placeholderTextColor={palette.inkSoft}
+                  style={[styles.inlineInput, { borderColor: palette.line, backgroundColor: palette.canvas, color: palette.ink }]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={privacyBusy || backupPassphrase.trim().length < 8 || !onCreateEncryptedBackup}
+                  onPress={() => void handleEncryptedBackup()}
+                  style={[styles.smallButton, { backgroundColor: palette.moss }, (privacyBusy || backupPassphrase.trim().length < 8 || !onCreateEncryptedBackup) && styles.disabled]}
+                >
+                  <Text style={styles.smallButtonText}>Save backup</Text>
+                </Pressable>
+              </View>
+
+              {showRestoreBox && (
+                <View style={{ gap: 8, paddingTop: 6 }}>
+                  <Text style={[styles.sourceSubtitle, { color: palette.inkSoft }]}>
+                    Paste the contents of a `.atira-backup` file below and enter its passphrase above to restore:
+                  </Text>
+                  <TextInput
+                    value={restoreText}
+                    onChangeText={setRestoreText}
+                    multiline
+                    placeholder='{"format":"atira-encrypted-backup",...}'
+                    placeholderTextColor={palette.inkSoft}
+                    style={[styles.searchInput, { minHeight: 74, paddingVertical: 8, borderColor: palette.line, backgroundColor: palette.canvas, color: palette.ink }]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={privacyBusy || !restoreText.trim() || backupPassphrase.trim().length < 8 || !onRestoreEncryptedBackup}
+                    onPress={() => void handleRestoreBackup()}
+                    style={[styles.primaryButton, { backgroundColor: palette.ink, alignSelf: 'flex-start' }, (privacyBusy || !restoreText.trim() || backupPassphrase.trim().length < 8) && styles.disabled]}
+                  >
+                    <Text style={[styles.primaryButtonText, { color: palette.canvas }]}>Unlock & restore</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {privacyStatus && <Text style={{ fontSize: 12, fontWeight: '600', color: palette.moss }}>{privacyStatus}</Text>}
+              {privacyError && <Text accessibilityRole="alert" style={[styles.errorText, { color: palette.coral }]}>{privacyError}</Text>}
+            </View>
+          </View>
+
+          <View style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+            <View style={styles.groupHeader}><Text style={[styles.groupTitle, { color: palette.inkSoft }]}>History deletion · right to erasure</Text></View>
+            {(['7d', '30d', 'all'] as const).map((range) => (
               <Pressable
                 key={range}
                 accessibilityRole="button"
                 disabled={!desktopControl.available || privacyBusy}
                 onPress={() => setPendingDelete(range)}
-                style={[styles.actionRow, { borderBottomColor: palette.line }, idx === 2 && !pendingDelete && styles.rowLast]}
+                style={[styles.actionRow, { borderBottomColor: palette.line }]}
               >
                 <Text style={[styles.actionRowTitle, { color: palette.ink }]}>
                   {range === 'all' ? 'Delete all desktop history' : `Delete last ${range === '7d' ? '7' : '30'} days`}
@@ -312,10 +462,24 @@ export function YouScreen({
                 <Text style={[styles.deleteText, { color: palette.coral }]}>Delete</Text>
               </Pressable>
             ))}
+            <Pressable
+              accessibilityRole="button"
+              disabled={privacyBusy || !onEraseAllLocalData}
+              onPress={() => setPendingDelete('everything')}
+              style={[styles.actionRow, { borderBottomColor: palette.line }, !pendingDelete && styles.rowLast]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.actionRowTitle, { color: palette.coral }]}>Erase all local ATIRA data</Text>
+                <Text style={[styles.sourceSubtitle, { color: palette.inkSoft }]}>Permanently clears all timelines, health, places, rules, labels, and desktop history</Text>
+              </View>
+              <Text style={[styles.deleteText, { color: palette.coral }]}>Erase all</Text>
+            </Pressable>
             {pendingDelete && (
               <View style={[styles.confirmBox, { backgroundColor: palette.surfaceElevated, borderTopColor: palette.line }]}>
                 <Text style={[styles.confirmText, { color: palette.ink }]}>
-                  Permanently remove {pendingDelete === 'all' ? 'all desktop sessions' : `the last ${pendingDelete === '7d' ? '7' : '30'} days`} and their derived summaries?
+                  {pendingDelete === 'everything'
+                    ? 'Permanently erase ALL local ATIRA records across every domain (desktop, health, places, labels, rules, and Focus config)? This cannot be undone unless you have a backup.'
+                    : `Permanently remove ${pendingDelete === 'all' ? 'all desktop sessions' : `the last ${pendingDelete === '7d' ? '7' : '30'} days`} and their derived summaries?`}
                 </Text>
                 <View style={styles.buttonRow}>
                   <Pressable
@@ -324,11 +488,14 @@ export function YouScreen({
                       const range = pendingDelete;
                       setPendingDelete(null);
                       setPrivacyBusy(true);
-                      void onDeleteDesktopHistory(range).finally(() => setPrivacyBusy(false));
+                      const op = range === 'everything' && onEraseAllLocalData
+                        ? onEraseAllLocalData().then(() => setPrivacyStatus('All local ATIRA data permanently erased.'))
+                        : onDeleteDesktopHistory(range as '7d' | '30d' | 'all');
+                      void op.finally(() => setPrivacyBusy(false));
                     }}
                     style={[styles.dangerButton, { backgroundColor: palette.coral }]}
                   >
-                    <Text style={styles.primaryButtonText}>Confirm deletion</Text>
+                    <Text style={styles.primaryButtonText}>{pendingDelete === 'everything' ? 'Confirm full erasure' : 'Confirm deletion'}</Text>
                   </Pressable>
                   <Pressable accessibilityRole="button" onPress={() => setPendingDelete(null)} style={[styles.secondaryButton, { backgroundColor: palette.surface, borderColor: palette.line }]}>
                     <Text style={[styles.secondaryButtonText, { color: palette.ink }]}>Cancel</Text>
@@ -336,6 +503,36 @@ export function YouScreen({
                 </View>
               </View>
             )}
+          </View>
+
+          {/* Non-Medical Notice & Third-Party Licenses */}
+          <View style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+            <SourceRow
+              title="Privacy & non-medical notice"
+              subtitle="Local-first guarantees and personal wellness disclaimer"
+              badge="Important"
+              expanded={openNotice === 'medical'}
+              onToggle={() => setOpenNotice(openNotice === 'medical' ? null : 'medical')}
+            >
+              <Text style={[styles.rowDetail, { color: palette.inkSoft }]}>
+                ATIRA is a private, local-first personal awareness and lifestyle companion. It is NOT a medical device and is not intended to diagnose, treat, cure, or prevent any disease or clinical condition. Heart rate, HRV, sleep, and activity insights reflect personal statistical correlations only — never clinical advice.
+              </Text>
+              <Text style={[styles.rowDetail, { color: palette.inkSoft }]}>
+                By default, all observations stay encrypted on your own devices. ATIRA never captures screenshots, keystrokes, window titles, page contents, or full URLs, and never sells or shares data with advertisers or data brokers.
+              </Text>
+            </SourceRow>
+            <SourceRow
+              title="Open-source notices"
+              subtitle="MIT, Apache-2.0, and BSD third-party components"
+              badge="Licenses"
+              expanded={openNotice === 'licenses'}
+              onToggle={() => setOpenNotice(openNotice === 'licenses' ? null : 'licenses')}
+              last
+            >
+              <Text style={[styles.rowDetail, { color: palette.inkSoft }]}>
+                ATIRA is built with open-source software including React, React Native, Expo, React Native SVG, Electron, TypeScript, and Vite (MIT / Apache-2.0 / BSD-3-Clause). Complete attribution is maintained in Docs/compliance/THIRD_PARTY_LICENSES.md.
+              </Text>
+            </SourceRow>
           </View>
 
           {/* Compact honest local storage summary */}

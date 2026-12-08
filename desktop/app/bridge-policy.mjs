@@ -23,6 +23,20 @@ export function isTrustedRendererUrl(input, desktopUrl) {
   try { return new URL(input).origin === new URL(desktopUrl).origin; } catch { return false; }
 }
 
+/**
+ * Only permit strict https:// URLs when opening external links from Electron.
+ * Blocks plain http://, file://, javascript:, cmd:, and custom protocol handlers.
+ */
+export function isSafeExternalUrl(input) {
+  if (typeof input !== 'string' || input.length > 2048) return false;
+  try {
+    const parsed = new URL(input);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function validateRepositorySnapshot(state) {
   if (!state || typeof state !== 'object' || !Number.isInteger(state.schemaVersion) || state.schemaVersion < 1) throw new Error('Invalid repository schema.');
   for (const field of ['days', 'observations', 'corrections', 'collectorStatuses', 'devices', 'collectors', 'activityRules', 'locationSegments']) {

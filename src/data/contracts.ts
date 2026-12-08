@@ -172,6 +172,17 @@ export interface TimelineRepository {
   setDiscoveryFeedback?(discoveryId: string, answer: 'fits' | 'does_not_fit' | null): Promise<void>;
   getIosFocusConfig?(): Promise<IosFocusConfig | null>;
   saveIosFocusConfig?(config: IosFocusConfig): Promise<void>;
+  restoreFullBackup?(payload: {
+    days: DayRecord[];
+    devices: DeviceRecord[];
+    observations: RawObservation[];
+    locationSegments: LocationSegmentRecord[];
+    placeLabels: Record<string, string>;
+    activityRules: DigitalActivityRule[];
+    discoveryFeedback: Record<string, DiscoveryFeedbackEntry>;
+    iosFocusConfig: IosFocusConfig | null;
+  }): Promise<void>;
+  eraseAllLocalData?(): Promise<void>;
   getDiagnostics(): Promise<RepositoryDiagnostics>;
 }
 

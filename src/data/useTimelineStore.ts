@@ -15,6 +15,7 @@ import { buildNativeDeviceActivityPlan, createDefaultIosFocusConfig, IosFocusCon
 import { getIosFamilyControlsBridge } from '../focus/iosFamilyControlsBridge';
 import { getTimelineRepository } from './timelineRepository';
 import { emptyDayRecord } from './daySelection';
+import { AtiraFullDataPayload, buildGdprExportEnvelope, decryptAtiraBackup, encryptAtiraBackup } from './privacyExport';
 
 interface UpdateEventInput {
   dayId: string;
@@ -437,6 +438,61 @@ export function useTimelineStore() {
     await sync.revoke(pairId);
   }, [refresh, repository]);
 
+  const exportFullDataJson = useCallback(async () => {
+    const [storedDays, storedDevices, storedObservations, storedSegments, storedRules, storedPlaceLabels, storedFeedback, storedFocus] = await Promise.all([
+      repository.listDays(),
+      repository.listDevices(),
+      repository.listObservations(),
+      repository.listLocationSegments(),
+      repository.listDigitalActivityRules(),
+      repository.listPlaceLabels ? repository.listPlaceLabels() : Promise.resolve({}),
+      repository.listDiscoveryFeedback ? repository.listDiscoveryFeedback() : Promise.resolve({}),
+      repository.getIosFocusConfig ? repository.getIosFocusConfig() : Promise.resolve(null),
+    ]);
+    const payload: AtiraFullDataPayload = {
+      days: storedDays,
+      devices: storedDevices,
+      observations: storedObservations,
+      locationSegments: storedSegments,
+      placeLabels: storedPlaceLabels,
+      activityRules: storedRules,
+      discoveryFeedback: storedFeedback,
+      iosFocusConfig: storedFocus,
+    };
+    return buildGdprExportEnvelope(payload);
+  }, [repository]);
+
+  const createEncryptedBackup = useCallback(async (passphrase: string) => {
+    const envelope = await exportFullDataJson();
+    return encryptAtiraBackup(envelope.data, passphrase);
+  }, [exportFullDataJson]);
+
+  const restoreEncryptedBackup = useCallback(async (rawArchive: string, passphrase: string) => {
+    if (!repository.restoreFullBackup) throw new Error('Backup restore is not available in this runtime.');
+    const decrypted = await decryptAtiraBackup(rawArchive, passphrase);
+    await repository.restoreFullBackup(decrypted.data);
+    await reconstructStoredLocationDays(repository);
+    await reconstructStoredDesktopDays(repository);
+    await refresh();
+    return decrypted.summary;
+  }, [refresh, repository]);
+
+  const eraseAllLocalData = useCallback(async () => {
+    if (desktopControl.available) {
+      try {
+        await deleteDesktopCollectorHistory('all');
+      } catch {
+        // Proceed with local repository erasure even if companion is stopped
+      }
+    }
+    if (repository.eraseAllLocalData) {
+      await repository.eraseAllLocalData();
+    } else {
+      await repository.deleteObservations({});
+    }
+    await refresh();
+  }, [desktopControl.available, refresh, repository]);
+
   return {
     days,
     collectorStatuses,
@@ -482,6 +538,10 @@ export function useTimelineStore() {
     deleteDesktopHistory,
     requestBrowserPairingCode,
     disconnectBrowserIntegration,
+    exportFullDataJson,
+    createEncryptedBackup,
+    restoreEncryptedBackup,
+    eraseAllLocalData,
   };
 }
 

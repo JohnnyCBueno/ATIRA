@@ -11,6 +11,7 @@ import { HuaweiHealthConnector } from '../connectors/huawei-health/huawei-health
 import { HuaweiHealthSessionStore } from '../connectors/huawei-health/encrypted-session-store.mjs';
 import { appendEncryptedObservation, atomicWriteObservationStore, loadEncryptedObservations, parseEncryptionKey, rewriteEncryptedObservations } from './encrypted-observation-store.mjs';
 import { BrowserPairing } from './browser-pairing.mjs';
+import { COLLECTOR_SECURITY_HEADERS, createAttemptRateLimiter, isAllowedHostHeader } from './collector-security.mjs';
 
 const collectorDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectDirectory = path.resolve(collectorDirectory, '..', '..');
@@ -43,11 +44,19 @@ await huaweiHealth.initialize();
 const identity = await loadOrCreateDesktopIdentity(dataDirectory);
 const browserPairing = new BrowserPairing({ filePath: browserPairingPath, encryptionKey });
 await browserPairing.load();
+const pairingRateLimiter = createAttemptRateLimiter({ maxAttempts: 5, windowMs: 5 * 60_000 });
 const sessionizer = new DesktopSessionizer({ observationNamespace: identity.device.id, maximumGapSeconds: Math.max(30, options.intervalMilliseconds / 1000 * 3) });
 await loadObservations();
 await writeFile(pidPath, String(process.pid), 'utf8');
 
 const server = createServer((request, response) => {
+  for (const [header, value] of Object.entries(COLLECTOR_SECURITY_HEADERS)) {
+    response.setHeader(header, value);
+  }
+  if (!isAllowedHostHeader(request.headers.host, options.port)) {
+    sendJson(response, 403, { error: 'Host header is not allowed.' });
+    return;
+  }
   const origin = request.headers.origin;
   const extensionOrigin = isExtensionOrigin(origin);
   if (origin && !allowedOrigins.has(origin) && !extensionOrigin) {
@@ -58,7 +67,6 @@ const server = createServer((request, response) => {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
   }
-  response.setHeader('Cache-Control', 'no-store');
   const url = new URL(request.url ?? '/', `http://127.0.0.1:${options.port}`);
   if (request.method === 'OPTIONS') {
     response.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' });
@@ -116,10 +124,15 @@ const server = createServer((request, response) => {
   }
   if (request.method === 'POST' && url.pathname === '/integrations/browser/pair') {
     if (!extensionOrigin) return sendJson(response, 403, { error: 'Pairing is available only to a browser extension.' });
+    if (pairingRateLimiter.isBlocked()) return sendJson(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and generate a new code.' });
     void readRequestJson(request).then(async ({ code, extensionInstallId, browser }) => {
       const token = await browserPairing.pair(String(code ?? ''), String(extensionInstallId ?? ''), String(browser ?? 'other'));
+      pairingRateLimiter.reset();
       sendJson(response, 200, { token, status: browserPairing.status() });
-    }).catch((error) => sendJson(response, 403, { error: error instanceof Error ? error.message : String(error) }));
+    }).catch((error) => {
+      pairingRateLimiter.recordFailure();
+      sendJson(response, 403, { error: error instanceof Error ? error.message : String(error) });
+    });
     return;
   }
   if (request.method === 'POST' && url.pathname === '/integrations/browser/observations') {

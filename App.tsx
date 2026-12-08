@@ -156,6 +156,10 @@ function AtiraShell() {
           onSetDesktopPaused={store.setDesktopPaused}
           onSetDesktopAutoLaunch={store.setDesktopAutoLaunch}
           onDeleteDesktopHistory={store.deleteDesktopHistory}
+          onExportFullDataJson={store.exportFullDataJson}
+          onCreateEncryptedBackup={store.createEncryptedBackup}
+          onRestoreEncryptedBackup={store.restoreEncryptedBackup}
+          onEraseAllLocalData={store.eraseAllLocalData}
           browserIntegration={store.browserIntegration}
           onRequestBrowserPairingCode={store.requestBrowserPairingCode}
           onDisconnectBrowser={store.disconnectBrowserIntegration}

@@ -9,7 +9,7 @@ import { loadEncryptedObservations, rewriteEncryptedObservations } from '../coll
 import { createEncryptedRepositoryStore, readEncryptedRepositoryState, writeEncryptedRepositoryState } from './encrypted-repository.mjs';
 import { WINDOWS_BACKGROUND_ARGUMENT, windowsLoginItemOptions } from './login-item.mjs';
 import { squirrelEventAction } from './squirrel-events.mjs';
-import { DESKTOP_CONTENT_SECURITY_POLICY, isTrustedRendererUrl, validateCollectorReadPath, validateRepositorySnapshot } from './bridge-policy.mjs';
+import { DESKTOP_CONTENT_SECURITY_POLICY, isSafeExternalUrl, isTrustedRendererUrl, validateCollectorReadPath, validateRepositorySnapshot } from './bridge-policy.mjs';
 import { loadOrCreateDesktopIdentity } from '../collector/device-identity.mjs';
 import { createDeviceSyncService } from './device-sync-service.mjs';
 
@@ -80,9 +80,14 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
     },
   });
   mainWindow.removeMenu();
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
   if (isDevelopment) {
     mainWindow.webContents.on('before-input-event', (event, input) => {
       const key = input.key.toLowerCase();
@@ -94,12 +99,19 @@ function createWindow() {
         mainWindow?.webContents.toggleDevTools();
       }
     });
+  } else {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      const key = input.key.toLowerCase();
+      if (input.type === 'keyDown' && (input.key === 'F12' || ((input.control || input.meta) && input.shift && key === 'i'))) {
+        event.preventDefault();
+      }
+    });
   }
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedRendererUrl(url, desktopUrl)) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
+    if (isSafeExternalUrl(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
   mainWindow.once('ready-to-show', () => {

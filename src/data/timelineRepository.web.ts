@@ -509,6 +509,59 @@ class WebTimelineRepository implements TimelineRepository {
     state.iosFocusConfig = next;
     await writeState(state);
   }
+
+  async restoreFullBackup(payload: {
+    days: DayRecord[];
+    devices: DeviceRecord[];
+    observations: RawObservation[];
+    locationSegments: LocationSegmentRecord[];
+    placeLabels: Record<string, string>;
+    activityRules: DigitalActivityRule[];
+    discoveryFeedback: Record<string, DiscoveryFeedbackEntry>;
+    iosFocusConfig: IosFocusConfig | null;
+  }) {
+    const state = await readState();
+    const next: WebState = {
+      schemaVersion: DATABASE_SCHEMA_VERSION,
+      days: clone(payload.days),
+      observations: clone(payload.observations),
+      corrections: state?.corrections ?? [],
+      collectorStatuses: state?.collectorStatuses ?? clone(initialCollectorStatuses),
+      locationSegments: clone(payload.locationSegments),
+      devices: clone(payload.devices),
+      collectors: state?.collectors ?? [],
+      activityRules: clone(payload.activityRules),
+      patternRecords: [],
+      deviceSyncCursors: state?.deviceSyncCursors ?? {},
+      deviceSyncSuppressedIds: state?.deviceSyncSuppressedIds ?? [],
+      deviceSyncDeletedObservationIds: state?.deviceSyncDeletedObservationIds ?? [],
+      placeLabels: clone(payload.placeLabels),
+      discoveryFeedback: clone(payload.discoveryFeedback),
+      ...(payload.iosFocusConfig ? { iosFocusConfig: clone(payload.iosFocusConfig) } : {}),
+    };
+    await writeState(next);
+  }
+
+  async eraseAllLocalData() {
+    const empty: WebState = {
+      schemaVersion: DATABASE_SCHEMA_VERSION,
+      days: [],
+      observations: [],
+      corrections: [],
+      collectorStatuses: clone(initialCollectorStatuses),
+      locationSegments: [],
+      devices: [],
+      collectors: [],
+      activityRules: [],
+      patternRecords: [],
+      deviceSyncCursors: {},
+      deviceSyncSuppressedIds: [],
+      deviceSyncDeletedObservationIds: [],
+      placeLabels: {},
+      discoveryFeedback: {},
+    };
+    await writeState(empty);
+  }
 }
 
 function migrateDayUsage(day: DayRecord): DayRecord {
@@ -580,6 +633,7 @@ const mutationMethods = new Set<PropertyKey>([
   'deleteDigitalActivityRule', 'upsertCollector', 'replaceLocationSegments', 'upsertCollectorStatus',
   'replacePatternRecords', 'setPatternFeedback', 'setExplanationFeedback',
   'setPlaceLabel', 'setDiscoveryFeedback', 'saveIosFocusConfig',
+  'restoreFullBackup', 'eraseAllLocalData',
   'mergePairedDeviceSnapshot', 'removePairedDevice',
 ]);
 const repository = new Proxy(new WebTimelineRepository(), {
