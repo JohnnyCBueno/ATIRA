@@ -9,8 +9,10 @@ export type DenominatorKind = 'location' | 'body' | 'digital' | 'sleep';
 export interface ProjectedMapPlace {
   placeId: string;
   label: string;
-  x: number; // 0..100 normalized viewport coordinate
-  y: number; // 0..100 normalized viewport coordinate
+  x: number; // 0..100 normalized viewport coordinate (fallback canvas)
+  y: number; // 0..100 normalized viewport coordinate (fallback canvas)
+  lat: number; // real WGS84 latitude for MapLibre / Apple Maps
+  lng: number; // real WGS84 longitude for MapLibre / Apple Maps
   isHome: boolean;
   dayMinutes: number;
   totalMinutesAcrossHistory: number;
@@ -26,6 +28,7 @@ export interface ProjectedMapTrail {
   segmentId: string;
   dayId: string;
   points: { x: number; y: number }[];
+  geoPoints: [number, number][]; // [lng, lat] GeoJSON LineString coordinates
   distanceMetres: number;
   mode?: string;
   medianHrBpm: number | null;
@@ -242,6 +245,8 @@ export function buildLocationDenominator(input: DenominatorInput): LocationDenom
       label: placeLabels[place.id] ?? place.label,
       x,
       y,
+      lat: place.center.latitude,
+      lng: place.center.longitude,
       isHome: place.id === homePlaceId,
       dayMinutes,
       totalMinutesAcrossHistory: place.totalMinutes,
@@ -258,6 +263,9 @@ export function buildLocationDenominator(input: DenominatorInput): LocationDenom
     const rawPts = seg.points.length >= 2
       ? seg.points.map((p) => project(p.latitude, p.longitude))
       : [];
+    let geoPts: [number, number][] = seg.points.length >= 2
+      ? seg.points.map((p) => [p.longitude, p.latitude])
+      : [];
     // If a journey has <2 raw points, connect consecutive stays on that day so the trail is always smooth
     let pts = rawPts;
     if (pts.length < 2) {
@@ -270,6 +278,13 @@ export function buildLocationDenominator(input: DenominatorInput): LocationDenom
         const p1 = project(before.center.latitude, before.center.longitude);
         const p2 = project(after.center.latitude, after.center.longitude);
         pts = [p1, { x: (p1.x + p2.x) / 2 + 2.5, y: (p1.y + p2.y) / 2 - 2.5 }, p2];
+        const midLng = (before.center.longitude + after.center.longitude) / 2;
+        const midLat = (before.center.latitude + after.center.latitude) / 2;
+        geoPts = [
+          [before.center.longitude, before.center.latitude],
+          [midLng + 0.0012, midLat + 0.0008],
+          [after.center.longitude, after.center.latitude],
+        ];
       }
     }
     if (pts.length < 2) return null;
@@ -280,6 +295,7 @@ export function buildLocationDenominator(input: DenominatorInput): LocationDenom
       segmentId: seg.id,
       dayId: seg.dayId,
       points: pts,
+      geoPoints: geoPts,
       distanceMetres: seg.distanceMetres,
       mode: seg.mode,
       medianHrBpm: segHr.length > 0 ? Math.round(median(segHr)) : null,

@@ -18,6 +18,7 @@
 | `expo-sqlite` | 57.0.3 | MIT |
 | `expo-status-bar` | 57.0.21 | MIT |
 | `expo-task-manager` | 57.0.21 | MIT |
+| `maplibre-gl` | 5.x | BSD-3-Clause |
 | `react` | 19.2.3 | MIT |
 | `react-dom` | 19.2.3 | MIT |
 | `react-native` | 0.86.3 | MIT |

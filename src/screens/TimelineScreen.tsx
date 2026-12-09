@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { buildDayReadout } from '../analytics/dayReadout';
 import {
   buildBodyDenominator,
@@ -11,6 +11,7 @@ import {
 import { selectableDigitalDevices } from '../analytics/patternReadout';
 import { buildPeriodReadout } from '../analytics/periodReadout';
 import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
+import { GlassBevelCard, SlidingPillControl } from '../components/AtmosphereEngine';
 import { DayReadoutPanel } from '../components/DayReadoutPanel';
 import { DenominatorLensView } from '../components/DenominatorLensView';
 import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
@@ -165,66 +166,79 @@ export function TimelineScreen({
             {periodScale === 'day' ? formatLongDate(selectedDay.id) : `${periodScale === 'week' ? '7-day' : '30-day'} overview`}
           </Text>
         </View>
-        <View style={{ flexDirection: 'row', backgroundColor: palette.surfaceMuted, borderRadius: radius.pill, padding: 3 }}>
-          {(['day', 'week', 'month'] as PeriodScale[]).map((period) => {
-            const active = periodScale === period;
-            return (
-              <Pressable
-                key={period}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setPeriodScale(period)}
-                style={{ paddingHorizontal: 14, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: active ? palette.ink : 'transparent' }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? palette.canvas : palette.inkSoft }}>
-                  {period[0].toUpperCase() + period.slice(1)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <SlidingPillControl
+          value={periodScale}
+          onChange={setPeriodScale}
+          options={[
+            { id: 'day', label: 'Day' },
+            { id: 'week', label: 'Week' },
+            { id: 'month', label: 'Month' },
+          ]}
+        />
       </View>
 
       {desktopRecording && !desktopRecording.healthy && <DesktopRecordingNotice recording={desktopRecording} compact />}
 
-      {/* Tactile date strip */}
-      <ScrollView
-        ref={stripRef}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        onContentSizeChange={() => stripRef.current?.scrollToEnd({ animated: false })}
-        contentContainerStyle={{ gap: 6, paddingVertical: 16 }}
+      {/* Tactile glass date strip with soft edge fade so pills never hard-clip */}
+      <View
+        style={
+          Platform.OS === 'web'
+            ? ({
+                maskImage: 'linear-gradient(to right, transparent 0px, black 28px, black calc(100% - 10px), transparent 100%)',
+                WebkitMaskImage: 'linear-gradient(to right, transparent 0px, black 28px, black calc(100% - 10px), transparent 100%)',
+              } as any)
+            : undefined
+        }
       >
-        {days.map((day) => {
-          const selected = day.id === selectedDay.id;
-          const hasData = observedDayIds.has(day.id) || (day.desktopUsages?.some((u) => u.totalSeconds > 0) ?? false);
-          return (
-            <Pressable
-              key={day.id}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              onPress={() => onSelectDay(day.id)}
-              style={{ width: 46, paddingVertical: 8, borderRadius: 14, alignItems: 'center', backgroundColor: selected ? palette.ink : 'transparent' }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '600', color: selected ? palette.inkMuted : palette.inkSoft }}>{day.weekday}</Text>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: selected ? palette.canvas : palette.ink, marginTop: 2 }}>{day.dayNumber}</Text>
-              <View style={{ width: 5, height: 5, borderRadius: 3, marginTop: 4, backgroundColor: hasData ? (selected ? palette.mossGlow : palette.moss) : 'transparent' }} />
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+        <ScrollView
+          ref={stripRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          onContentSizeChange={() => stripRef.current?.scrollToEnd({ animated: false })}
+          contentContainerStyle={{ gap: 6, paddingVertical: 14, paddingHorizontal: 14 }}
+        >
+          {days.map((day) => {
+            const selected = day.id === selectedDay.id;
+            const hasData = observedDayIds.has(day.id) || (day.desktopUsages?.some((u) => u.totalSeconds > 0) ?? false);
+            return (
+              <Pressable
+                key={day.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => onSelectDay(day.id)}
+                style={{
+                  width: 48,
+                  paddingVertical: 9,
+                  borderRadius: 15,
+                  alignItems: 'center',
+                  backgroundColor: selected ? palette.ink : palette.glassSurface,
+                  borderWidth: 1,
+                  borderColor: selected ? palette.ink : palette.glassBorder,
+                  borderTopColor: selected ? palette.ink : palette.glassBorderTop,
+                }}
+              >
+                <Text style={{ fontSize: 10, fontWeight: '700', color: selected ? palette.inkMuted : palette.inkSoft }}>{day.weekday}</Text>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: selected ? palette.canvas : palette.ink, marginTop: 2, fontVariant: ['tabular-nums'] }}>{day.dayNumber}</Text>
+                <View style={{ width: 5, height: 5, borderRadius: 3, marginTop: 4, backgroundColor: hasData ? (selected ? palette.mossGlow : palette.moss) : 'transparent' }} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
 
       {/* Symbiotic 1-line whisper from the Analyst (Tab 2) */}
       {whisperHeadline && onOpenPatterns && periodScale === 'day' && (
-        <Pressable
-          accessibilityRole="button"
+        <GlassBevelCard
           onPress={onOpenPatterns}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: palette.mossSoft, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 16, borderWidth: 1, borderColor: palette.line }}
+          accentGlow={palette.moss}
+          padding={12}
+          borderRadius={radius.pill}
+          style={{ marginBottom: 18, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 }}
         >
           <Text style={{ color: palette.moss, fontSize: 12, fontWeight: '800' }}>✦</Text>
           <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, fontWeight: '600', color: palette.ink }}>{whisperHeadline}</Text>
           <Text style={{ fontSize: 11, fontWeight: '700', color: palette.moss }}>Patterns →</Text>
-        </Pressable>
+        </GlassBevelCard>
       )}
 
       {periodScale === 'day' ? (

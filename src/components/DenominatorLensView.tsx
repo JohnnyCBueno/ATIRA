@@ -10,6 +10,7 @@ import type {
 } from '../analytics/denominatorLensEngine';
 import type { DayRecord } from '../domain/types';
 import { radius, useTheme } from '../theme';
+import { GlassBevelCard, SlidingPillControl } from './AtmosphereEngine';
 import {
   AttentionScoreRing,
   BodyOverlayMode,
@@ -17,8 +18,8 @@ import {
   MapOverlayMode,
   RevealCard,
   SleepHypnogramBar,
-  TrailMapCanvas,
 } from './BentoVisuals';
+import { InteractiveLifeMap } from './InteractiveLifeMap';
 
 interface Props {
   activeLens: DenominatorKind;
@@ -36,7 +37,7 @@ interface Props {
 
 const LENS_TABS: { id: DenominatorKind; label: string }[] = [
   { id: 'location', label: 'Map' },
-  { id: 'body', label: 'Body & HR' },
+  { id: 'body', label: 'Body' },
   { id: 'digital', label: 'Digital' },
   { id: 'sleep', label: 'Sleep' },
 ];
@@ -97,26 +98,15 @@ export function DenominatorLensView({
           <Text style={{ fontSize: 12, fontWeight: '700', color: palette.ink }}>← Timeline</Text>
         </Pressable>
 
-        <View style={{ flexDirection: 'row', backgroundColor: palette.surfaceMuted, borderRadius: radius.pill, padding: 3 }}>
-          {LENS_TABS.map((tab) => {
-            const active = tab.id === activeLens;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => onChangeLens(tab.id)}
-                style={{ paddingHorizontal: 13, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: active ? palette.ink : 'transparent' }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? palette.canvas : palette.inkSoft }}>{tab.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <SlidingPillControl
+          value={activeLens}
+          onChange={onChangeLens}
+          options={LENS_TABS}
+        />
       </View>
 
       {/* Interactive Day Scrubber */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: palette.surface, borderRadius: radius.medium, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 12, paddingVertical: 10 }}>
+      <GlassBevelCard padding={11} borderRadius={radius.medium} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Pressable
           accessibilityRole="button"
           disabled={!prevDay}
@@ -139,12 +129,12 @@ export function DenominatorLensView({
         >
           <Text style={{ fontSize: 12, fontWeight: '700', color: palette.ink }}>Next →</Text>
         </Pressable>
-      </View>
+      </GlassBevelCard>
 
       {/* ==================== LENS 1: LOCATION DENOMINATOR ==================== */}
       {activeLens === 'location' && (
         <RevealCard style={{ gap: 14 }}>
-          <View style={{ backgroundColor: palette.surface, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+          <GlassBevelCard accentGlow={palette.moss} padding={18}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <View>
                 <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: palette.moss }}>
@@ -205,10 +195,10 @@ export function DenominatorLensView({
               })}
             </View>
 
-            <TrailMapCanvas
+            <InteractiveLifeMap
               data={location}
               palette={palette}
-              height={320}
+              height={380}
               overlay={mapOverlay}
               excludeHome={excludeHome}
               selectedPlaceId={selectedPlace?.placeId ?? null}
@@ -273,14 +263,14 @@ export function DenominatorLensView({
                 </View>
               </View>
             )}
-          </View>
+          </GlassBevelCard>
         </RevealCard>
       )}
 
       {/* ==================== LENS 2: BODY & HEART RATE DENOMINATOR ==================== */}
       {activeLens === 'body' && (
         <RevealCard style={{ gap: 14 }}>
-          <View style={{ backgroundColor: palette.surface, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+          <GlassBevelCard accentGlow={palette.coral} padding={18}>
             <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: palette.coral }}>
               DENOMINATOR · BODY & HEART RATE
             </Text>
@@ -357,14 +347,14 @@ export function DenominatorLensView({
                 ))}
               </View>
             )}
-          </View>
+          </GlassBevelCard>
         </RevealCard>
       )}
 
       {/* ==================== LENS 3: DIGITAL ATTENTION DENOMINATOR ==================== */}
       {activeLens === 'digital' && (
         <RevealCard style={{ gap: 14 }}>
-          <View style={{ backgroundColor: palette.surface, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+          <GlassBevelCard accentGlow={palette.blue} padding={18}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: palette.blue }}>
@@ -447,14 +437,14 @@ export function DenominatorLensView({
                 })}
               </View>
             )}
-          </View>
+          </GlassBevelCard>
         </RevealCard>
       )}
 
       {/* ==================== LENS 4: SLEEP ARCHITECTURE DENOMINATOR ==================== */}
       {activeLens === 'sleep' && (
         <RevealCard style={{ gap: 14 }}>
-          <View style={{ backgroundColor: palette.sleepBgStart, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+          <GlassBevelCard accentGlow={palette.indigo} padding={18}>
             <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: palette.indigo }}>
               DENOMINATOR · SLEEP & RECOVERY
             </Text>
@@ -474,7 +464,7 @@ export function DenominatorLensView({
             )}
 
             <View style={{ marginTop: 14 }}>
-              <SleepHypnogramBar stages={sleep.night?.stages ?? []} palette={palette} height={32} />
+              <SleepHypnogramBar stages={sleep.night?.stages ?? []} palette={palette} height={96} />
             </View>
 
             {/* Cross-signal overlay selector */}
@@ -561,7 +551,7 @@ export function DenominatorLensView({
                 accent={palette.blue}
               />
             </View>
-          </View>
+          </GlassBevelCard>
         </RevealCard>
       )}
     </ScrollView>
@@ -582,12 +572,12 @@ function MiniMetric({
   accent: string;
 }) {
   return (
-    <View style={{ flexGrow: 1, flexBasis: 165, backgroundColor: palette.surface, borderRadius: radius.small, borderWidth: 1, borderColor: palette.line, padding: 12 }}>
+    <View style={{ flexGrow: 1, flexBasis: 165, backgroundColor: palette.recessedWell, borderRadius: radius.medium, borderWidth: 1, borderColor: palette.glassBorder, borderTopColor: palette.glassBorderTop, padding: 13 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: accent }} />
-        <Text style={{ fontSize: 10, fontWeight: '700', color: palette.inkSoft, textTransform: 'uppercase' }}>{label}</Text>
+        <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.6, color: palette.inkSoft, textTransform: 'uppercase' }}>{label}</Text>
       </View>
-      <Text style={{ fontSize: 16, fontWeight: '700', color: palette.ink, marginTop: 4 }}>{value}</Text>
+      <Text style={{ fontSize: 17, fontWeight: '700', color: palette.ink, marginTop: 5, fontVariant: ['tabular-nums'] }}>{value}</Text>
       <Text style={{ fontSize: 11, color: palette.inkSoft, marginTop: 1 }}>{sub}</Text>
     </View>
   );

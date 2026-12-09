@@ -5,6 +5,7 @@ import type { DenominatorKind } from '../analytics/denominatorLensEngine';
 import type { DiscoveryFeedbackEntry } from '../data/contracts';
 import type { BottomUpDiscovery, BottomUpDiscoveryResult, DiscoveryMaturity, PullLearningPrompt } from '../ontology/bottomUpDiscoveryEngine';
 import { radius, ThemePalette, useTheme } from '../theme';
+import { GlassBevelCard } from './AtmosphereEngine';
 
 interface BottomUpDiscoveryPanelProps {
   result: BottomUpDiscoveryResult;
@@ -181,8 +182,11 @@ function DiscoveryCard({
   const badge = badgeMeta[item.maturity];
   const maxVal = item.comparison ? Math.max(...item.comparison.values.map(Math.abs), 1) : 1;
 
+  const lens = lensForDiscovery(item);
+  const accentGlow = lens === 'sleep' ? palette.indigo : lens === 'body' ? palette.coral : lens === 'location' ? palette.moss : palette.blue;
+
   return (
-    <View style={{ backgroundColor: palette.surface, borderRadius: radius.large, borderWidth: 1, borderColor: palette.line, padding: 18 }}>
+    <GlassBevelCard accentGlow={accentGlow} padding={18}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <View style={{ backgroundColor: badge.bg, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill }}>
           <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.7, color: badge.color }}>{badge.label}</Text>
@@ -204,24 +208,33 @@ function DiscoveryCard({
 
       {item.comparison && (
         <View style={{ gap: 8, marginTop: 14 }}>
-          {item.comparison.labels.map((label, idx) => (
-            <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Text style={{ width: 130, fontSize: 11, color: palette.inkSoft }}>{label}</Text>
-              <View style={{ flex: 1, height: 8, borderRadius: 6, backgroundColor: palette.surfaceMuted, overflow: 'hidden' }}>
-                <View
-                  style={{
-                    height: 8,
-                    borderRadius: 6,
-                    width: `${Math.max(5, Math.round((Math.abs(item.comparison!.values[idx]) / maxVal) * 100))}%`,
-                    backgroundColor: idx === 0 ? palette.coral : palette.moss,
-                  }}
-                />
+          {item.comparison.labels.map((label, idx) => {
+            const rawVal = Math.abs(item.comparison!.values[idx]);
+            const pct = rawVal <= 0 ? 0 : Math.max(4, Math.round((rawVal / maxVal) * 100));
+            const primaryBarColour =
+              lens === 'body' ? palette.coral : lens === 'sleep' ? palette.indigo : lens === 'digital' ? palette.blue : palette.moss;
+            return (
+              <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ width: 130, fontSize: 11, color: palette.inkSoft }}>{label}</Text>
+                <View style={{ flex: 1, height: 8, borderRadius: 6, backgroundColor: palette.recessedWell, overflow: 'hidden' }}>
+                  {pct > 0 && (
+                    <View
+                      style={{
+                        height: 8,
+                        borderRadius: 6,
+                        width: `${pct}%`,
+                        backgroundColor: idx === 0 ? primaryBarColour : palette.inkMuted,
+                        opacity: idx === 0 ? 1 : 0.55,
+                      }}
+                    />
+                  )}
+                </View>
+                <Text style={{ minWidth: 64, textAlign: 'right', fontSize: 11, fontWeight: '700', color: palette.ink, fontVariant: ['tabular-nums'] }}>
+                  {item.comparison!.values[idx]}{item.comparison!.unit}
+                </Text>
               </View>
-              <Text style={{ minWidth: 64, textAlign: 'right', fontSize: 11, fontWeight: '700', color: palette.ink }}>
-                {item.comparison!.values[idx]}{item.comparison!.unit}
-              </Text>
-            </View>
-          ))}
+            );
+          })}
         </View>
       )}
 
@@ -276,7 +289,7 @@ function DiscoveryCard({
           <Text style={{ fontSize: 10, fontWeight: '700', color: palette.moss, marginTop: 8 }}>{item.observationIds.length} observations · bottom-up discovery</Text>
         </View>
       )}
-    </View>
+    </GlassBevelCard>
   );
 }
 

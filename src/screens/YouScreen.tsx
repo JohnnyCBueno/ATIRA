@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { BrowserIntegrationStatus } from '../collectors/desktopCollectorClient';
 import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
+import { SlidingPillControl } from '../components/AtmosphereEngine';
 import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
 import { DeviceSyncControls } from '../components/DeviceSyncControls';
 import { IosFocusAndLinkingPanel } from '../components/IosFocusAndLinkingPanel';
@@ -187,26 +188,17 @@ export function YouScreen({
         </Pressable>
       </View>
 
-      <View style={styles.tabRow}>
-        {([
-          { id: 'sources', label: 'Sources' },
-          { id: 'focus', label: 'Focus & iPhone' },
-          { id: 'context', label: 'Context' },
-          { id: 'privacy', label: 'Privacy' },
-        ] as const).map((item) => {
-          const active = section === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => setSection(item.id)}
-              style={[styles.tabPill, { backgroundColor: active ? palette.ink : palette.surface, borderColor: active ? palette.ink : palette.line }]}
-            >
-              <Text style={[styles.tabLabel, { color: active ? palette.canvas : palette.inkSoft }]}>{item.label}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={{ marginTop: 20, marginBottom: 18, maxWidth: 460 }}>
+        <SlidingPillControl
+          value={section}
+          onChange={setSection}
+          options={[
+            { id: 'sources', label: 'Sources' },
+            { id: 'focus', label: 'Focus' },
+            { id: 'context', label: 'Context' },
+            { id: 'privacy', label: 'Privacy' },
+          ]}
+        />
       </View>
 
       {/* 1. SOURCES — Calm grouped settings rows (expand on tap, zero copy walls) */}

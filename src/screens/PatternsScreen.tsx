@@ -6,6 +6,7 @@ import { buildDigitalAudit } from '../analytics/digitalAuditEngine';
 import { buildPatternReadout, scopeDigitalObservations, selectableDigitalDevices } from '../analytics/patternReadout';
 import type { BrowserIntegrationStatus } from '../collectors/desktopCollectorClient';
 import type { DesktopRecordingStatus } from '../collectors/desktopRecordingStatus';
+import { SlidingPillControl } from '../components/AtmosphereEngine';
 import { BottomUpDiscoveryPanel } from '../components/BottomUpDiscoveryPanel';
 import { DesktopRecordingNotice } from '../components/DesktopRecordingNotice';
 import { ExplanationReview } from '../components/ExplanationReview';
@@ -135,22 +136,12 @@ export function PatternsScreen({
           <Text style={[styles.title, { color: palette.ink }]}>Patterns</Text>
           <Text style={[styles.subtitle, { color: palette.inkSoft }]}>Your full-time analyst — surfacing what repeats across your life.</Text>
         </View>
-        <View style={[styles.rangePicker, { backgroundColor: palette.surfaceMuted }]}>
-          {ranges.map((item) => {
-            const active = item.id === range;
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setRange(item.id)}
-                style={[styles.rangeItem, active && { backgroundColor: palette.ink }]}
-              >
-                <Text style={[styles.rangeText, { color: active ? palette.canvas : palette.inkSoft }]}>{item.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <SlidingPillControl
+          compact
+          value={range}
+          onChange={setRange}
+          options={ranges}
+        />
       </View>
 
       {desktopRecording && !desktopRecording.healthy && <DesktopRecordingNotice recording={desktopRecording} compact />}

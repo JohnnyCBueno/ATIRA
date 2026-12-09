@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, SafeAreaView, Text, useWindowDimensions, View } from 'react-native';
 import { partitionBehaviorPatterns } from './src/analytics/behaviorPatterns';
 import type { DenominatorKind } from './src/analytics/denominatorLensEngine';
+import { AtmosphereMood, LivingAtmosphereBackdrop, SlidingPillControl } from './src/components/AtmosphereEngine';
 import { EventDetailModal } from './src/components/EventDetailModal';
 import { selectTimelineDay, timelineDaysWithToday } from './src/data/daySelection';
 import { useTimelineStore } from './src/data/useTimelineStore';
@@ -30,9 +31,10 @@ export default function App() {
 }
 
 function AtiraShell() {
-  const { mode, palette, toggleMode } = useTheme();
+  const { mode, palette, setMode, toggleMode } = useTheme();
   const [activeTab, setActiveTab] = useState<TabId>('timeline');
   const [activeLens, setActiveLens] = useState<DenominatorKind | null>(null);
+  const atmosphereMood: AtmosphereMood = activeTab === 'patterns' ? 'patterns' : (activeLens ?? 'overview');
   const [selectedDayId, setSelectedDayId] = useState(() => localDayId(new Date()));
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const devPreviewSupported = isDevPreviewAvailable();
@@ -126,7 +128,7 @@ function AtiraShell() {
           onInspectLens={jumpToLens}
           browserIntegration={store.browserIntegration}
           onUpsertRule={store.upsertDigitalActivityRule}
-          desktopRecording={store.desktopRecording}
+          desktopRecording={devPreviewOn ? undefined : store.desktopRecording}
         />
       );
     }
@@ -174,7 +176,7 @@ function AtiraShell() {
         devices={effectiveDevices}
         rules={store.digitalActivityRules}
         onSavePurpose={store.upsertDigitalActivityRule}
-        desktopRecording={store.desktopRecording}
+        desktopRecording={devPreviewOn ? undefined : store.desktopRecording}
         days={effectiveDays}
         selectedDay={selectedDay}
         locationSegments={effectiveLocationSegments}
@@ -220,19 +222,50 @@ function AtiraShell() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.canvas, paddingTop: Platform.OS === 'android' ? 26 : 0 }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.canvas, paddingTop: Platform.OS === 'android' ? 26 : 0, position: 'relative' }}>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+      <LivingAtmosphereBackdrop mood={atmosphereMood} />
       {isDesktop ? (
-        <View style={{ flex: 1, flexDirection: 'row', backgroundColor: palette.canvas }}>
-          {/* Atmospheric Slim Desktop Sidebar */}
-          <View style={{ width: 232, backgroundColor: palette.canvasDeep, borderRightWidth: 1, borderRightColor: palette.line, paddingHorizontal: 16, paddingTop: 26, paddingBottom: 18 }}>
+        <View style={{ flex: 1, flexDirection: 'row', backgroundColor: 'transparent', zIndex: 1 }}>
+          {/* Frosted-Glass Atmospheric Desktop Sidebar */}
+          <View
+            style={[
+              {
+                width: 238,
+                backgroundColor: palette.sidebarGlass,
+                borderRightWidth: 1,
+                borderRightColor: palette.glassBorder,
+                paddingHorizontal: 16,
+                paddingTop: 26,
+                paddingBottom: 18,
+              },
+              Platform.OS === 'web'
+                ? ({ backdropFilter: 'blur(28px) saturate(165%)', WebkitBackdropFilter: 'blur(28px) saturate(165%)' } as any)
+                : null,
+            ]}
+          >
             <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
-              <View style={{ width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.moss, marginRight: 10 }}>
+              <View
+                style={[
+                  {
+                    width: 34,
+                    height: 34,
+                    borderRadius: 11,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: palette.moss,
+                    marginRight: 10,
+                  },
+                  Platform.OS === 'web'
+                    ? ({ boxShadow: `0 6px 18px ${palette.mossSoft}` } as any)
+                    : null,
+                ]}
+              >
                 <Text style={{ color: palette.canvasDeep, fontSize: 15, fontWeight: '800' }}>A</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '700', letterSpacing: 1.2 }}>ATIRA</Text>
-                <Text style={{ color: palette.inkSoft, fontSize: 10, fontWeight: '600', letterSpacing: 0.7 }}>PERSONAL INTELLIGENCE</Text>
+                <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '700', letterSpacing: 1.4 }}>ATIRA</Text>
+                <Text style={{ color: palette.inkSoft, fontSize: 9, fontWeight: '700', letterSpacing: 1.1 }}>PERSONAL INTELLIGENCE</Text>
               </View>
             </View>
 
@@ -247,12 +280,14 @@ function AtiraShell() {
                     onPress={() => { setActiveTab(tab.id); if (tab.id !== 'timeline') setActiveLens(null); }}
                     style={({ pressed }) => ({
                       minHeight: 44,
-                      borderRadius: 12,
+                      borderRadius: 13,
                       flexDirection: 'row',
                       alignItems: 'center',
                       paddingHorizontal: 12,
                       backgroundColor: selected ? palette.mossSoft : 'transparent',
-                      opacity: pressed ? 0.75 : 1,
+                      borderWidth: 1,
+                      borderColor: selected ? palette.glassBorderTop : 'transparent',
+                      opacity: pressed ? 0.78 : 1,
                     })}
                   >
                     <Text style={{ width: 26, color: selected ? palette.moss : palette.inkMuted, fontSize: 16, fontWeight: '700' }}>{tab.icon}</Text>
@@ -262,28 +297,17 @@ function AtiraShell() {
               })}
             </View>
 
-            {/* Footer Controls: Theme Switcher + Strictly __DEV__ 3-Pillar Preview + Live Status */}
-            <View style={{ marginTop: 'auto', gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={toggleMode}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  paddingHorizontal: 12,
-                  paddingVertical: 9,
-                  borderRadius: 12,
-                  backgroundColor: palette.surface,
-                  borderWidth: 1,
-                  borderColor: palette.line,
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '600', color: palette.ink }}>
-                  {mode === 'dark' ? '◐ Obsidian' : '☀ Alabaster'}
-                </Text>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: palette.moss }}>Switch</Text>
-              </Pressable>
+            {/* Footer Controls: Sliding Theme Switcher + Strictly __DEV__ 3-Pillar Preview + Live Status */}
+            <View style={{ marginTop: 'auto', gap: 10 }}>
+              <SlidingPillControl
+                compact
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { id: 'dark', label: 'Obsidian' },
+                  { id: 'light', label: 'Alabaster' },
+                ]}
+              />
 
               {devPreviewSupported && (
                 <Pressable
@@ -292,14 +316,15 @@ function AtiraShell() {
                   onPress={() => { setDevPreviewOn((v) => !v); setActiveLens(null); }}
                   style={{
                     paddingHorizontal: 12,
-                    paddingVertical: 9,
-                    borderRadius: 12,
-                    backgroundColor: devPreviewOn ? palette.indigoSoft : palette.surface,
+                    paddingVertical: 10,
+                    borderRadius: 14,
+                    backgroundColor: devPreviewOn ? palette.indigoSoft : palette.glassSurface,
                     borderWidth: 1,
-                    borderColor: devPreviewOn ? palette.indigo : palette.line,
+                    borderColor: devPreviewOn ? palette.indigo : palette.glassBorder,
+                    borderTopColor: palette.glassBorderTop,
                   }}
                 >
-                  <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.7, color: devPreviewOn ? palette.indigo : palette.inkMuted }}>
+                  <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 1, color: devPreviewOn ? palette.indigo : palette.inkMuted }}>
                     DEV ONLY · IN-MEMORY
                   </Text>
                   <Text style={{ fontSize: 12, fontWeight: '700', color: palette.ink, marginTop: 2 }}>
@@ -308,7 +333,7 @@ function AtiraShell() {
                 </Pressable>
               )}
 
-              <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 12, paddingHorizontal: 4 }}>
+              <View style={{ borderTopWidth: 1, borderTopColor: palette.glassBorder, paddingTop: 12, paddingHorizontal: 4 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: desktopLive ? palette.mossGlow : palette.amber, marginRight: 8 }} />
                   <Text style={{ color: palette.ink, fontSize: 12, fontWeight: '600' }}>{store.desktopRecording.label}</Text>
@@ -320,22 +345,22 @@ function AtiraShell() {
             </View>
           </View>
 
-          <View style={{ flex: 1, minWidth: 0, backgroundColor: palette.canvas }}>
+          <View style={{ flex: 1, minWidth: 0, backgroundColor: 'transparent' }}>
             {currentScreen}
           </View>
         </View>
       ) : (
-        <View style={{ flex: 1, backgroundColor: palette.canvas }}>
+        <View style={{ flex: 1, backgroundColor: 'transparent', zIndex: 1 }}>
           {/* Compact mobile utility bar for Theme + Dev Preview */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 2 }}>
-            <Text style={{ fontSize: 12, fontWeight: '800', letterSpacing: 1.2, color: palette.moss }}>ATIRA</Text>
+            <Text style={{ fontSize: 12, fontWeight: '800', letterSpacing: 1.4, color: palette.moss }}>ATIRA</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {devPreviewSupported && (
                 <Pressable
                   accessibilityRole="switch"
                   accessibilityState={{ checked: devPreviewOn }}
                   onPress={() => { setDevPreviewOn((v) => !v); setActiveLens(null); }}
-                  style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: devPreviewOn ? palette.indigoSoft : palette.surface, borderWidth: 1, borderColor: devPreviewOn ? palette.indigo : palette.line }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: devPreviewOn ? palette.indigoSoft : palette.glassSurface, borderWidth: 1, borderColor: devPreviewOn ? palette.indigo : palette.glassBorder }}
                 >
                   <Text style={{ fontSize: 10, fontWeight: '700', color: devPreviewOn ? palette.indigo : palette.inkSoft }}>
                     {devPreviewOn ? '✓ 3-Pillar Dev' : 'Dev Preview'}
@@ -345,9 +370,9 @@ function AtiraShell() {
               <Pressable
                 accessibilityRole="button"
                 onPress={toggleMode}
-                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line }}
+                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: palette.glassSurface, borderWidth: 1, borderColor: palette.glassBorder }}
               >
-                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.ink }}>{mode === 'dark' ? '☀' : '◐'}</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: palette.ink }}>{mode === 'dark' ? 'Alabaster' : 'Obsidian'}</Text>
               </Pressable>
             </View>
           </View>
@@ -355,7 +380,26 @@ function AtiraShell() {
           <View style={{ flex: 1 }}>{currentScreen}</View>
 
           <View style={{ position: 'absolute', bottom: Platform.OS === 'web' ? 14 : 10, left: 16, right: 16, alignItems: 'center' }}>
-            <View style={{ width: '100%', maxWidth: 420, minHeight: 62, borderRadius: radius.large, padding: 6, flexDirection: 'row', backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.line, ...shadow }}>
+            <View
+              style={[
+                {
+                  width: '100%',
+                  maxWidth: 420,
+                  minHeight: 62,
+                  borderRadius: radius.large,
+                  padding: 6,
+                  flexDirection: 'row',
+                  backgroundColor: palette.sidebarGlass,
+                  borderWidth: 1,
+                  borderColor: palette.glassBorder,
+                  borderTopColor: palette.glassBorderTop,
+                  ...shadow,
+                },
+                Platform.OS === 'web'
+                  ? ({ backdropFilter: 'blur(26px) saturate(165%)', WebkitBackdropFilter: 'blur(26px) saturate(165%)' } as any)
+                  : null,
+              ]}
+            >
               {tabs.map((tab) => {
                 const selected = tab.id === activeTab;
                 return (

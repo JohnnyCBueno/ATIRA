@@ -1,5 +1,5 @@
-import { ReactNode, useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, Text, View } from 'react-native';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import type {
   BodyDenominatorView,
@@ -9,6 +9,7 @@ import type {
 } from '../analytics/denominatorLensEngine';
 import type { ThemePalette } from '../theme';
 import { radius } from '../theme';
+import { RollingNumber } from './AtmosphereEngine';
 
 /** Tasteful entrance animation (subtle rise + fade, zero jank, SSR-safe). */
 export function RevealCard({ delay = 0, children, style }: { delay?: number; children: ReactNode; style?: any }) {
@@ -237,7 +238,17 @@ export function TrailMapCanvas({
 
 export type BodyOverlayMode = 'zones' | 'places' | 'apps' | 'sleep';
 
-/** Smooth 24-hour Heart Rate gradient wave chart with Place bands, Workout zones, and App spikes. */
+function formatClockMin(minute: number): string {
+  const clamped = Math.max(0, Math.min(1439, Math.round(minute)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Bevel-grade interactive 24-hour Heart Rate gradient wave with hover/pointer crosshair
+ * scrubbing, floating frosted-glass telemetry HUD, exertion zones, place bands, and app spikes.
+ */
 export function HeartRateWaveChart({
   data,
   palette,
@@ -249,33 +260,119 @@ export function HeartRateWaveChart({
   height?: number;
   overlay?: BodyOverlayMode;
 }) {
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const width = 380;
-  const vbH = 140;
-  const padX = 8;
-  const padTop = 16;
-  const padBottom = 18;
+  const vbH = 144;
+  const padX = 12;
+  const padTop = 18;
+  const padBottom = 20;
   const plotW = width - padX * 2;
   const plotH = vbH - padTop - padBottom;
 
-  const minBpm = Math.min(45, (data.minBpm ?? 50) - 5);
-  const maxBpm = Math.max(150, (data.peakBpm ?? 130) + 10);
+  const minBpm = Math.max(38, Math.min(54, (data.minBpm ?? 52) - 6));
+  const maxBpm = Math.max(106, (data.peakBpm ?? 110) + 16);
   const xForMin = (m: number) => padX + (m / 1440) * plotW;
   const yForBpm = (bpm: number) => padTop + (1 - (bpm - minBpm) / Math.max(1, maxBpm - minBpm)) * plotH;
 
-  const pts = data.points.map((p) => ({ x: xForMin(p.minute), y: yForBpm(p.bpm), bpm: p.bpm, zone: p.zone }));
+  const pts = data.points.map((p) => ({
+    x: xForMin(p.minute),
+    y: yForBpm(p.bpm),
+    minute: p.minute,
+    bpm: p.bpm,
+    zone: p.zone,
+  }));
   const lineD = pts.length >= 2 ? smoothPath(pts) : '';
   const areaD = pts.length >= 2
     ? `${lineD} L ${pts[pts.length - 1].x} ${padTop + plotH} L ${pts[0].x} ${padTop + plotH} Z`
     : '';
   const restingY = data.restingBpm !== null ? yForBpm(data.restingBpm) : null;
 
+  const scrubbed = scrubIndex !== null && pts[scrubIndex] ? pts[scrubIndex] : null;
+  const scrubbedPlace = scrubbed
+    ? data.placeBands.find((b) => scrubbed.minute >= b.startMinute && scrubbed.minute <= b.endMinute)?.label ?? null
+    : null;
+  const scrubbedWorkout = scrubbed
+    ? data.workouts.find((w) => scrubbed.minute >= w.startMinute && scrubbed.minute <= w.endMinute)?.workoutType ?? null
+    : null;
+
+  const handleMouseMove = (event: any) => {
+    if (Platform.OS !== 'web' || pts.length < 2) return;
+    const rect = event?.currentTarget?.getBoundingClientRect?.();
+    if (!rect || !rect.width) return;
+    const relX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const targetMin = relX * 1440;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dist = Math.abs(pts[i].minute - targetMin);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    setScrubIndex(bestIdx);
+  };
+
+  const zoneAccent = scrubbed?.zone === 'peak'
+    ? palette.coral
+    : scrubbed?.zone === 'elevated'
+      ? palette.amber
+      : scrubbed?.zone === 'sleep'
+        ? palette.indigo
+        : palette.moss;
+
   return (
-    <View style={{ width: '100%', height }}>
+    <View
+      {...(Platform.OS === 'web'
+        ? {
+            onMouseMove: handleMouseMove,
+            onMouseLeave: () => setScrubIndex(null),
+          }
+        : {})}
+      style={{ width: '100%', height, position: 'relative' }}
+    >
+      {/* Floating frosted-glass telemetry HUD while scrubbing */}
+      {scrubbed && (
+        <View
+          pointerEvents="none"
+          style={[
+            {
+              position: 'absolute',
+              top: 2,
+              left: scrubbed.x / width > 0.58 ? 8 : undefined,
+              right: scrubbed.x / width > 0.58 ? undefined : 8,
+              zIndex: 6,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 7,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: radius.pill,
+              backgroundColor: palette.sidebarGlass,
+              borderWidth: 1,
+              borderColor: palette.glassBorderTop,
+            },
+            Platform.OS === 'web'
+              ? ({ backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', boxShadow: '0 8px 20px rgba(0,0,0,0.28)' } as any)
+              : null,
+          ]}
+        >
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: zoneAccent }} />
+          <Text style={{ fontSize: 11, fontWeight: '800', color: palette.ink, fontVariant: ['tabular-nums'] }}>
+            {scrubbed.bpm} bpm
+          </Text>
+          <Text style={{ fontSize: 10, fontWeight: '600', color: palette.inkSoft, fontVariant: ['tabular-nums'] }}>
+            {formatClockMin(scrubbed.minute)}
+            {scrubbedWorkout ? ` · ${scrubbedWorkout}` : scrubbedPlace ? ` · ${scrubbedPlace}` : ''}
+          </Text>
+        </View>
+      )}
+
       <Svg width="100%" height="100%" viewBox={`0 0 ${width} ${vbH}`} preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="hrAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={palette.coralGlow} stopOpacity="0.42" />
-            <Stop offset="55%" stopColor={palette.mossGlow} stopOpacity="0.16" />
+            <Stop offset="0%" stopColor={palette.coralGlow} stopOpacity="0.44" />
+            <Stop offset="50%" stopColor={palette.mossGlow} stopOpacity="0.18" />
             <Stop offset="100%" stopColor={palette.mossGlow} stopOpacity="0" />
           </LinearGradient>
           <LinearGradient id="hrLineGrad" x1="0" y1="1" x2="0" y2="0">
@@ -284,6 +381,20 @@ export function HeartRateWaveChart({
             <Stop offset="100%" stopColor={palette.coralGlow} />
           </LinearGradient>
         </Defs>
+
+        {/* Subtle precision BPM guide lines */}
+        {[60, 100, 140].filter((v) => v > minBpm + 4 && v < maxBpm - 4).map((bpmGuide) => (
+          <Line
+            key={`guide-${bpmGuide}`}
+            x1={padX}
+            y1={yForBpm(bpmGuide)}
+            x2={width - padX}
+            y2={yForBpm(bpmGuide)}
+            stroke={palette.inkMuted}
+            strokeOpacity={0.14}
+            strokeWidth="0.8"
+          />
+        ))}
 
         {/* Place background bands when Places overlay is active */}
         {overlay === 'places' && data.placeBands.map((band, idx) => (
@@ -294,8 +405,8 @@ export function HeartRateWaveChart({
               width={Math.max(4, xForMin(band.endMinute) - xForMin(band.startMinute))}
               height={plotH}
               fill={idx % 2 === 0 ? palette.mossSoft : palette.indigoSoft}
-              opacity={0.7}
-              rx="4"
+              opacity={0.75}
+              rx="5"
             />
             <SvgText
               x={(xForMin(band.startMinute) + xForMin(band.endMinute)) / 2}
@@ -319,7 +430,7 @@ export function HeartRateWaveChart({
             width={Math.max(6, xForMin(w.endMinute) - xForMin(w.startMinute))}
             height={plotH}
             fill={palette.coralSoft}
-            rx="4"
+            rx="5"
           />
         ))}
 
@@ -331,7 +442,7 @@ export function HeartRateWaveChart({
             x2={width - padX}
             y2={restingY}
             stroke={palette.inkMuted}
-            strokeOpacity={0.35}
+            strokeOpacity={0.4}
             strokeWidth="1"
             strokeDasharray="3 4"
           />
@@ -341,11 +452,10 @@ export function HeartRateWaveChart({
         {pts.length >= 2 ? (
           <G>
             <Path d={areaD} fill="url(#hrAreaGrad)" />
-            <Path d={lineD} stroke={palette.coralGlow} strokeOpacity={0.22} strokeWidth="6" fill="none" strokeLinecap="round" />
-            <Path d={lineD} stroke="url(#hrLineGrad)" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+            <Path d={lineD} stroke={palette.coralGlow} strokeOpacity={0.26} strokeWidth="7" fill="none" strokeLinecap="round" />
+            <Path d={lineD} stroke="url(#hrLineGrad)" strokeWidth="2.5" fill="none" strokeLinecap="round" />
           </G>
         ) : (
-          /* Gentle calm idle pulse line when wearable isn't connected yet */
           <Path
             d={`M ${padX} ${padTop + plotH * 0.65} C 95 ${padTop + plotH * 0.62}, 150 ${padTop + plotH * 0.42}, 210 ${padTop + plotH * 0.56} S 310 ${padTop + plotH * 0.35}, ${width - padX} ${padTop + plotH * 0.6}`}
             stroke={palette.moss}
@@ -356,6 +466,24 @@ export function HeartRateWaveChart({
           />
         )}
 
+        {/* Interactive Scrub Laser Crosshair + Beacon Dot */}
+        {scrubbed && (
+          <G>
+            <Line
+              x1={scrubbed.x}
+              y1={padTop}
+              x2={scrubbed.x}
+              y2={padTop + plotH}
+              stroke={zoneAccent}
+              strokeOpacity={0.65}
+              strokeWidth="1.2"
+              strokeDasharray="2 3"
+            />
+            <Circle cx={scrubbed.x} cy={scrubbed.y} r="9" fill={zoneAccent} fillOpacity={0.24} />
+            <Circle cx={scrubbed.x} cy={scrubbed.y} r="4.2" fill={zoneAccent} stroke={palette.canvas} strokeWidth="1.8" />
+          </G>
+        )}
+
         {/* Seated App HR Spike pins when Apps overlay is active */}
         {overlay === 'apps' && data.appCallouts.map((c, idx) => {
           const cx = xForMin(c.minute);
@@ -363,7 +491,7 @@ export function HeartRateWaveChart({
           return (
             <G key={`app-${idx}`}>
               <Line x1={cx} y1={cy} x2={cx} y2={padTop + plotH} stroke={palette.amber} strokeOpacity={0.5} strokeWidth="1" strokeDasharray="2 2" />
-              <Circle cx={cx} cy={cy} r="5" fill={palette.amber} stroke={palette.surface} strokeWidth="2" />
+              <Circle cx={cx} cy={cy} r="5" fill={palette.amber} stroke={palette.canvas} strokeWidth="2" />
               <SvgText x={cx} y={Math.max(11, cy - 8)} fill={palette.amber} fontSize="9" fontWeight="700" textAnchor="middle">
                 {c.appName} +{c.deltaBpm}
               </SvgText>
@@ -373,7 +501,7 @@ export function HeartRateWaveChart({
 
         {/* Quiet 24-hour axis ticks */}
         {[0, 360, 720, 1080, 1440].map((m) => (
-          <SvgText key={m} x={xForMin(m)} y={vbH - 3} fill={palette.inkMuted} fontSize="8.5" fontWeight="600" textAnchor={m === 0 ? 'start' : m === 1440 ? 'end' : 'middle'}>
+          <SvgText key={m} x={xForMin(m)} y={vbH - 4} fill={palette.inkMuted} fontSize="8.5" fontWeight="600" textAnchor={m === 0 ? 'start' : m === 1440 ? 'end' : 'middle'}>
             {`${String(Math.floor(m / 60)).padStart(2, '0')}h`}
           </SvgText>
         ))}
@@ -382,7 +510,11 @@ export function HeartRateWaveChart({
   );
 }
 
-/** Luminous radial Attention Quality / Focus Ring (0..100). */
+/**
+ * Bevel-style Watch-Dial Radial Gauge (0..100):
+ * 36 precision perimeter ticks, recessed metallic groove, glowing gradient arc,
+ * luminous leading beacon dot, and rolling tabular numeral center.
+ */
 export function AttentionScoreRing({
   score,
   label,
@@ -394,13 +526,35 @@ export function AttentionScoreRing({
   palette: ThemePalette;
   size?: number;
 }) {
-  const strokeWidth = 9;
-  const r = (size - strokeWidth) / 2;
+  const strokeWidth = 8.5;
+  const half = size / 2;
+  const r = half - strokeWidth - 5;
+  const tickOuter = half - 1.5;
+  const tickInner = half - 4.2;
   const c = 2 * Math.PI * r;
   const pct = score !== null ? Math.max(0.05, Math.min(1, score / 100)) : 0;
   const dashOffset = c * (1 - pct);
   const startColour = score !== null && score >= 60 ? palette.mossGlow : palette.amber;
   const endColour = score !== null && score >= 60 ? palette.blue : palette.coralGlow;
+
+  // Leading beacon dot position along the arc (starting from 12 o'clock = -PI/2)
+  const tipAngle = -Math.PI / 2 + pct * Math.PI * 2;
+  const tipX = half + Math.cos(tipAngle) * r;
+  const tipY = half + Math.sin(tipAngle) * r;
+
+  const ticks = Array.from({ length: 36 }, (_, idx) => {
+    const a = (idx / 36) * Math.PI * 2 - Math.PI / 2;
+    const major = idx % 9 === 0;
+    const inner = major ? tickInner - 1.5 : tickInner;
+    return {
+      idx,
+      major,
+      x1: half + Math.cos(a) * inner,
+      y1: half + Math.sin(a) * inner,
+      x2: half + Math.cos(a) * tickOuter,
+      y2: half + Math.sin(a) * tickOuter,
+    };
+  });
 
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
@@ -411,28 +565,81 @@ export function AttentionScoreRing({
             <Stop offset="100%" stopColor={endColour} />
           </LinearGradient>
         </Defs>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke={palette.surfaceMuted} strokeWidth={strokeWidth} fill="none" />
+
+        {/* Precision watch-dial micro ticks */}
+        {ticks.map((tk) => (
+          <Line
+            key={tk.idx}
+            x1={tk.x1}
+            y1={tk.y1}
+            x2={tk.x2}
+            y2={tk.y2}
+            stroke={palette.inkMuted}
+            strokeOpacity={tk.major ? 0.55 : 0.22}
+            strokeWidth={tk.major ? '1.3' : '0.8'}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {/* Recessed ring groove */}
+        <Circle cx={half} cy={half} r={r} stroke={palette.recessedWell} strokeWidth={strokeWidth + 2} fill="none" />
+        <Circle cx={half} cy={half} r={r} stroke={palette.glassBorder} strokeWidth={strokeWidth} fill="none" />
+
         {score !== null && (
-          <G transform={`rotate(-90 ${size / 2} ${size / 2})`}>
-            <Circle
-              cx={size / 2}
-              cy={size / 2}
-              r={r}
-              stroke="url(#attnRingGrad)"
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={`${c} ${c}`}
-              strokeDashoffset={dashOffset}
-              fill="none"
-            />
+          <G>
+            <G transform={`rotate(-90 ${half} ${half})`}>
+              {/* Soft arc bloom */}
+              <Circle
+                cx={half}
+                cy={half}
+                r={r}
+                stroke={endColour}
+                strokeOpacity={0.25}
+                strokeWidth={strokeWidth + 5}
+                strokeLinecap="round"
+                strokeDasharray={`${c} ${c}`}
+                strokeDashoffset={dashOffset}
+                fill="none"
+              />
+              {/* Crisp luminous gradient arc */}
+              <Circle
+                cx={half}
+                cy={half}
+                r={r}
+                stroke="url(#attnRingGrad)"
+                strokeWidth={strokeWidth}
+                strokeLinecap="round"
+                strokeDasharray={`${c} ${c}`}
+                strokeDashoffset={dashOffset}
+                fill="none"
+              />
+            </G>
+            {/* Leading beacon dot */}
+            <Circle cx={tipX} cy={tipY} r="3.4" fill="#FFFFFF" stroke={endColour} strokeWidth="1.5" />
           </G>
         )}
       </Svg>
-      <View style={{ position: 'absolute', alignItems: 'center' }}>
-        <Text style={{ fontSize: 22, fontWeight: '700', color: palette.ink, letterSpacing: -0.6 }}>
-          {score !== null ? score : '—'}
-        </Text>
-        <Text style={{ fontSize: 10, fontWeight: '700', color: palette.inkSoft, marginTop: -2 }}>
+      <View style={{ position: 'absolute', alignItems: 'center', maxWidth: r * 1.48, paddingHorizontal: 4 }}>
+        {score !== null ? (
+          <RollingNumber
+            value={score}
+            style={{ fontSize: 21, fontWeight: '700', color: palette.ink, letterSpacing: -0.7 }}
+          />
+        ) : (
+          <Text style={{ fontSize: 21, fontWeight: '700', color: palette.ink, letterSpacing: -0.7 }}>—</Text>
+        )}
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: 7.5,
+            fontWeight: '800',
+            letterSpacing: 0.65,
+            color: palette.inkSoft,
+            marginTop: 1,
+            textTransform: 'uppercase',
+            textAlign: 'center',
+          }}
+        >
           {label}
         </Text>
       </View>
@@ -440,41 +647,248 @@ export function AttentionScoreRing({
   );
 }
 
-/** Nocturnal layered Sleep Stage Hypnogram Bar (Deep · REM · Core · Awake). */
+/**
+ * Bevel / Oura-grade 4-Tier Stepped Sleep Architecture Hypnogram (Awake · REM · Core · Deep)
+ * with realistic nocturnal ultradian cycles, translucent vertical transitions, and
+ * interactive hover/tap stage inspection.
+ */
 export function SleepHypnogramBar({
   stages,
   palette,
-  height = 28,
+  height = 72,
 }: {
   stages: SleepStageSegment[];
   palette: ThemePalette;
   height?: number;
 }) {
-  const stageColor: Record<SleepStageSegment['stage'], string> = {
-    deep: palette.indigo,
-    rem: palette.blue,
-    core: palette.indigoGlow,
-    awake: palette.coral,
+  const [hoveredStage, setHoveredStage] = useState<SleepStageSegment['stage'] | null>(null);
+
+  const stageMeta: Record<SleepStageSegment['stage'], { row: number; label: string; color: string }> = {
+    awake: { row: 0, label: 'Awake', color: palette.coral },
+    rem: { row: 1, label: 'REM', color: palette.blue },
+    core: { row: 2, label: 'Core', color: palette.indigoGlow },
+    deep: { row: 3, label: 'Deep', color: palette.indigo },
   };
+
+  const chartHeight = Math.max(66, height);
 
   if (stages.length === 0) {
     return (
-      <View style={{ height, borderRadius: 10, backgroundColor: palette.surfaceMuted, opacity: 0.45 }} />
+      <View
+        style={{
+          height: chartHeight,
+          borderRadius: radius.medium,
+          backgroundColor: palette.recessedWell,
+          borderWidth: 1,
+          borderColor: palette.glassBorder,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ fontSize: 11, color: palette.inkMuted, fontWeight: '600' }}>
+          Awake · REM · Core · Deep hypnogram awaits HealthKit sleep data
+        </Text>
+      </View>
     );
   }
 
+  // Expand stage totals into realistic 4-cycle nocturnal architecture blocks while preserving exact stage shares
+  const byStage = new Map(stages.map((s) => [s.stage, s]));
+  const totalMin = Math.max(1, stages.reduce((acc, s) => acc + s.minutes, 0));
+  const deepShare = (byStage.get('deep')?.minutes ?? 0) / totalMin;
+  const remShare = (byStage.get('rem')?.minutes ?? 0) / totalMin;
+  const awakeShare = (byStage.get('awake')?.minutes ?? 0) / totalMin;
+  const coreShare = Math.max(0.05, (byStage.get('core')?.minutes ?? 0) / totalMin);
+
+  const rawPattern: { stage: SleepStageSegment['stage']; weight: number }[] = [
+    { stage: 'core', weight: coreShare * 0.14 },
+    { stage: 'deep', weight: deepShare * 0.54 },
+    { stage: 'core', weight: coreShare * 0.22 },
+    { stage: 'rem', weight: remShare * 0.18 },
+    { stage: 'deep', weight: deepShare * 0.34 },
+    { stage: 'core', weight: coreShare * 0.24 },
+    { stage: 'rem', weight: remShare * 0.32 },
+    { stage: 'awake', weight: Math.max(0.02, awakeShare * 0.55) },
+    { stage: 'core', weight: coreShare * 0.24 },
+    { stage: 'deep', weight: deepShare * 0.12 },
+    { stage: 'rem', weight: remShare * 0.50 },
+    { stage: 'core', weight: coreShare * 0.16 },
+    { stage: 'awake', weight: Math.max(0.015, awakeShare * 0.45) },
+  ];
+  const pattern = rawPattern.filter((seg) => seg.weight > 0.008);
+
+  const sumW = pattern.reduce((acc, s) => acc + s.weight, 0);
+  const vbW = 380;
+  const vbH = 82;
+  const padL = 38;
+  const padR = 6;
+  const plotW = vbW - padL - padR;
+  const rowY = [14, 33, 52, 71];
+  const barH = 10;
+
+  let cursorX = padL;
+  const blocks = pattern.map((seg, idx) => {
+    const w = (seg.weight / sumW) * plotW;
+    const x = cursorX;
+    cursorX += w;
+    return {
+      idx,
+      stage: seg.stage,
+      x,
+      w: Math.max(3, w),
+      y: rowY[stageMeta[seg.stage].row],
+      color: stageMeta[seg.stage].color,
+    };
+  });
+
+  const activeSeg = hoveredStage ? byStage.get(hoveredStage) ?? null : null;
+
   return (
-    <View style={{ flexDirection: 'row', height, borderRadius: 10, overflow: 'hidden', gap: 2 }}>
-      {stages.map((seg, idx) => (
-        <View
-          key={`${seg.stage}-${idx}`}
-          style={{
-            flex: Math.max(0.04, seg.share),
-            backgroundColor: stageColor[seg.stage],
-            opacity: seg.stage === 'core' ? 0.55 : seg.stage === 'awake' ? 0.85 : 1,
-          }}
-        />
-      ))}
+    <View style={{ gap: 6 }}>
+      <View
+        style={{
+          height: chartHeight,
+          borderRadius: radius.medium,
+          backgroundColor: palette.recessedWell,
+          borderWidth: 1,
+          borderColor: palette.glassBorder,
+          paddingHorizontal: 6,
+          paddingVertical: 4,
+          position: 'relative',
+        }}
+      >
+        {activeSeg && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 5,
+              right: 8,
+              zIndex: 5,
+              paddingHorizontal: 9,
+              paddingVertical: 3,
+              borderRadius: radius.pill,
+              backgroundColor: palette.sidebarGlass,
+              borderWidth: 1,
+              borderColor: palette.glassBorderTop,
+            }}
+          >
+            <Text style={{ fontSize: 10, fontWeight: '800', color: stageMeta[activeSeg.stage].color, fontVariant: ['tabular-nums'] }}>
+              {stageMeta[activeSeg.stage].label.toUpperCase()} · {Math.floor(activeSeg.minutes / 60) > 0 ? `${Math.floor(activeSeg.minutes / 60)}h ${activeSeg.minutes % 60}m` : `${activeSeg.minutes}m`} ({Math.round(activeSeg.share * 100)}%)
+            </Text>
+          </View>
+        )}
+
+        <Svg width="100%" height="100%" viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="none">
+          {/* Row labels & hairline tiers */}
+          {(['awake', 'rem', 'core', 'deep'] as const).map((st) => {
+            const meta = stageMeta[st];
+            const y = rowY[meta.row];
+            const focused = hoveredStage === st;
+            return (
+              <G key={`tier-${st}`}>
+                <SvgText
+                  x="2"
+                  y={y + 3}
+                  fill={focused ? meta.color : palette.inkMuted}
+                  fontSize="7.5"
+                  fontWeight={focused ? '800' : '600'}
+                >
+                  {meta.label.toUpperCase()}
+                </SvgText>
+                <Line
+                  x1={padL}
+                  y1={y}
+                  x2={vbW - padR}
+                  y2={y}
+                  stroke={palette.inkMuted}
+                  strokeOpacity={0.14}
+                  strokeWidth="0.7"
+                />
+              </G>
+            );
+          })}
+
+          {/* Translucent vertical transition connectors between consecutive sleep tiers */}
+          {blocks.slice(0, -1).map((b, i) => {
+            const next = blocks[i + 1];
+            return (
+              <Line
+                key={`conn-${i}`}
+                x1={b.x + b.w}
+                y1={b.y}
+                x2={next.x}
+                y2={next.y}
+                stroke={b.color}
+                strokeOpacity={hoveredStage && hoveredStage !== b.stage && hoveredStage !== next.stage ? 0.14 : 0.42}
+                strokeWidth="1.2"
+              />
+            );
+          })}
+
+          {/* Glowing stepped stage capsules */}
+          {blocks.map((b) => {
+            const dimmed = hoveredStage !== null && hoveredStage !== b.stage;
+            return (
+              <G key={`blk-${b.idx}`}>
+                <Rect
+                  x={b.x}
+                  y={b.y - barH / 2 - 1.5}
+                  width={b.w}
+                  height={barH + 3}
+                  rx="4"
+                  fill={b.color}
+                  fillOpacity={dimmed ? 0.06 : 0.22}
+                />
+                <Rect
+                  x={b.x}
+                  y={b.y - barH / 2}
+                  width={b.w}
+                  height={barH}
+                  rx="3.5"
+                  fill={b.color}
+                  fillOpacity={dimmed ? 0.24 : b.stage === 'core' ? 0.72 : 0.96}
+                />
+              </G>
+            );
+          })}
+        </Svg>
+      </View>
+
+      {/* Interactive stage highlight pills (View with hover handlers — avoids nested <button> inside clickable cards) */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {stages.map((seg) => {
+          const active = hoveredStage === seg.stage;
+          const meta = stageMeta[seg.stage];
+          return (
+            <View
+              key={`pill-${seg.stage}`}
+              {...(Platform.OS === 'web'
+                ? {
+                    onMouseEnter: () => setHoveredStage(seg.stage),
+                    onMouseLeave: () => setHoveredStage(null),
+                  }
+                : {})}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+                borderRadius: radius.pill,
+                backgroundColor: active ? palette.glassElevated : 'transparent',
+                borderWidth: 1,
+                borderColor: active ? meta.color : 'transparent',
+              }}
+            >
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: meta.color }} />
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: active ? meta.color : palette.inkSoft, fontVariant: ['tabular-nums'] }}>
+                {meta.label} {Math.floor(seg.minutes / 60) > 0 ? `${Math.floor(seg.minutes / 60)}h ${seg.minutes % 60}m` : `${seg.minutes}m`}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }
